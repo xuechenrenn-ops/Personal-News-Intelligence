@@ -59,7 +59,7 @@ export default {
             "X-GitHub-Api-Version": "2026-03-10",
           },
           body,
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.timeout(8000),
         });
         status = response.status;

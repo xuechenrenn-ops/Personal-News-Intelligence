@@ -12,7 +12,7 @@ function setup(t, scheduled, replies) {
   t.mock.method(console, "log", (msg) => messages.push(JSON.parse(msg)));
   t.mock.method(console, "error", (msg) => messages.push(JSON.parse(msg)));
   t.mock.method(globalThis, "fetch", async (url, options) => {
-    calls.push({ url, body: JSON.parse(options.body) });
+    calls.push({ url, body: JSON.parse(options.body), redirect: options.redirect });
     const reply = replies.shift();
     if (reply instanceof Error) throw reply;
     return reply;
@@ -100,4 +100,14 @@ test("early events and events outside the original slot window are skipped", asy
   await worker.scheduled({ cron: "30 22 * * *", scheduledTime }, env);
   await worker.scheduled({ cron: "30 22 * * *", scheduledTime: Date.parse("2026-11-29T00:30:00Z") }, env);
   assert.equal(calls.length, 0);
+});
+
+test("does not follow or retry an unexpected GitHub redirect", async (t) => {
+  const scheduledTime = Date.parse("2026-12-01T11:30:00Z");
+  const redirect = new Response(null, { status: 307, headers: { Location: "https://example.com" } });
+  const { calls, messages } = setup(t, scheduledTime, [redirect]);
+  await worker.scheduled({ cron: "30 11 * * *", scheduledTime }, env);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].redirect, "manual");
+  assert.equal(messages.at(-1).status, 307);
 });
