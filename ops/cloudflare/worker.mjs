@@ -11,22 +11,28 @@ export default {
     const mode = env.PNI_DISPATCH_TARGET?.trim() || "probe";
     const target = Object.hasOwn(TARGETS, mode) ? TARGETS[mode] : null;
     const edition = EDITIONS[controller.cron];
-    const scheduledMs = controller.scheduledTime;
-    if (!target || !edition || !Number.isFinite(scheduledMs)) {
+    const triggerMs = controller.scheduledTime;
+    if (!target || !edition || !Number.isFinite(triggerMs)) {
       console.error(JSON.stringify({ event: "invalid_schedule_configuration" }));
       return;
     }
 
-    const local = new Date(scheduledMs + 8 * 60 * 60 * 1000).toISOString();
+    const beijingDate = new Date(triggerMs + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const slotTime = edition === "morning" ? "06:30:00" : "19:30:00";
     const inputs = {
-      beijing_date: local.slice(0, 10),
+      beijing_date: beijingDate,
       edition,
-      scheduled_beijing: local.slice(0, 19) + "+08:00",
+      scheduled_beijing: beijingDate + "T" + slotTime + "+08:00",
     };
-    const expectedTime = edition === "morning" ? "06:30:00.000" : "19:30:00.000";
+    const scheduledMs = Date.parse(inputs.scheduled_beijing);
     const startedMs = Date.now();
-    const context = { mode, cron: controller.cron, ...inputs, started_utc: new Date(startedMs).toISOString() };
-    if (local.slice(11, 23) !== expectedTime || startedMs < scheduledMs || startedMs - scheduledMs >= WINDOW_MS) {
+    const context = {
+      mode, cron: controller.cron, ...inputs,
+      trigger_utc: new Date(triggerMs).toISOString(),
+      started_utc: new Date(startedMs).toISOString(),
+    };
+    if (triggerMs < scheduledMs || triggerMs - scheduledMs >= WINDOW_MS ||
+        startedMs < triggerMs || startedMs - scheduledMs >= WINDOW_MS) {
       console.error(JSON.stringify({ ...context, event: "invalid_or_expired_slot" }));
       return;
     }

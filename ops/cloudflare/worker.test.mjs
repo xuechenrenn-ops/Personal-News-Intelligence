@@ -86,3 +86,18 @@ test("empty and whitespace targets use the probe; unknown targets fail closed", 
   assert.ok(calls.every((call) => call.body.ref === "ops/pni-cloudflare-probe"));
   assert.equal(messages.at(-1).event, "invalid_schedule_configuration");
 });
+
+test("Cloudflare timestamp jitter uses the canonical local slot", async (t) => {
+  const scheduledTime = Date.parse("2026-11-28T22:30:52.940Z");
+  const { calls } = setup(t, scheduledTime, [new Response(null, { status: 204 })]);
+  await worker.scheduled({ cron: "30 22 * * *", scheduledTime }, env);
+  assert.equal(calls[0].body.inputs.scheduled_beijing, "2026-11-29T06:30:00+08:00");
+});
+
+test("early events and events outside the original slot window are skipped", async (t) => {
+  const scheduledTime = Date.parse("2026-11-28T22:29:59Z");
+  const { calls } = setup(t, scheduledTime, []);
+  await worker.scheduled({ cron: "30 22 * * *", scheduledTime }, env);
+  await worker.scheduled({ cron: "30 22 * * *", scheduledTime: Date.parse("2026-11-29T00:30:00Z") }, env);
+  assert.equal(calls.length, 0);
+});
