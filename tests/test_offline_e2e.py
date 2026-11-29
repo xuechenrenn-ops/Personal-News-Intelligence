@@ -321,7 +321,9 @@ class EveningEndToEnd(TestCase):
 
             summary = json.loads((Path(tmp) / "pni/run-summary.json").read_text(encoding="utf-8"))
             self.assertEqual(summary["edition"], "evening")
-            self.assertEqual(summary["reserved_micro_cny"], 1_000_000)
+            self.assertNotIn("reserved_micro_cny", summary)
+            self.assertNotIn("estimate_micro_cny", summary)
+            self.assertNotIn("uncertain_micro_cny", summary)
             self.assertEqual(summary["delivery"]["state"],
                              "sent" if status_key else "accepted_waiting_status")
             self.assertEqual(len(deliveries), 1)

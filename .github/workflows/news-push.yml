@@ -19,6 +19,9 @@ on:
       scheduled_beijing:
         description: 'Cloudflare planned time (ISO 8601 with +08:00).'
         type: string
+      acceptance_id:
+        description: 'Cloudflare-only isolated acceptance identity.'
+        type: string
 
 permissions:
   contents: write
@@ -55,6 +58,7 @@ jobs:
           PNI_DISPATCH_DATE: ${{ inputs.beijing_date }}
           PNI_DISPATCH_EDITION: ${{ inputs.edition }}
           PNI_DISPATCH_SCHEDULED_BEIJING: ${{ inputs.scheduled_beijing }}
+          PNI_ACCEPTANCE_ID: ${{ inputs.acceptance_id }}
           GH_TOKEN: ${{ github.token }}
         run: python -m pni.production
       - uses: actions/upload-artifact@v4

@@ -16,8 +16,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from experiments.v14.pipeline import is_input_echo
-from experiments.v15.sources import SearchFetch, TOOL_PRICE
+from experiments.v14.pipeline import evening_refill_candidates, is_input_echo
+from experiments.v15.sources import SearchFetch, evening_supplements
 
 DRAFTS = json.loads(Path(__file__).with_name("fixtures").joinpath(
     "cloud_regressions.json").read_text(encoding="utf-8"))["round4_drafts"]
@@ -112,33 +112,31 @@ class EchoRetry(TestCase):
                          "retry must not run when the first pass is clean")
 
 
-class FetchBilling(TestCase):
-    def test_http_error_is_not_billed(self):
-        """Official rule: only successful requests are billed."""
+class FetchAudit(TestCase):
+    def test_http_error_is_recorded_without_cost_fields(self):
         def fail(url, headers, payload):
             raise RuntimeError("HTTP_404")
         tools = SearchFetch({"Authorization": "Bearer x"}, 5, transport=fail)
         tools.fetch("https://www.aljazeera.com/a", ("aljazeera.com",))
         entry = tools.calls[-1]
         self.assertEqual(entry["status"], "HTTP_404")
-        self.assertEqual(entry["observed_peak_micro_cny"], 0,
-                         "a failed request must not be billed")
+        self.assertFalse(any("cny" in key or "cost" in key for key in entry))
 
     def test_transport_error_is_not_billed(self):
         def fail(url, headers, payload):
             raise RuntimeError("boom")
         tools = SearchFetch({"Authorization": "Bearer x"}, 5, transport=fail)
         tools.fetch("https://www.aljazeera.com/a", ("aljazeera.com",))
-        self.assertEqual(tools.calls[-1]["observed_peak_micro_cny"], 0)
+        self.assertEqual(tools.calls[-1]["status"], "transport_error")
 
-    def test_successful_request_is_billed(self):
+    def test_successful_request_is_recorded(self):
         def ok(url, headers, payload):
             return {"content": "x" * 200, "title": "t"}
         tools = SearchFetch({"Authorization": "Bearer x"}, 5, transport=ok)
         tools.fetch("https://www.aljazeera.com/a", ("aljazeera.com",))
         entry = tools.calls[-1]
-        self.assertEqual(entry["status"], "billable")
-        self.assertEqual(entry["observed_peak_micro_cny"], TOOL_PRICE)
+        self.assertEqual(entry["status"], "ok")
+        self.assertFalse(any("cny" in key or "cost" in key for key in entry))
 
     def test_empty_200_is_still_a_successful_request(self):
         def empty(url, headers, payload):
@@ -147,8 +145,6 @@ class FetchBilling(TestCase):
         tools.fetch("https://www.aljazeera.com/a", ("aljazeera.com",))
         entry = tools.calls[-1]
         self.assertEqual(entry["status"], "empty")
-        self.assertEqual(entry["observed_peak_micro_cny"], TOOL_PRICE,
-                         "a 200 response is a successful request")
 
     def test_off_site_fetch_is_never_sent(self):
         def ok(url, headers, payload):
@@ -156,6 +152,34 @@ class FetchBilling(TestCase):
         tools = SearchFetch({"Authorization": "Bearer x"}, 5, transport=ok)
         self.assertEqual(tools.fetch("https://evil.example.com/a", ("aljazeera.com",)), "")
         self.assertEqual(tools.calls, [], "off-site url must not consume a call")
+
+
+class EveningGapRecovery(TestCase):
+    def test_failed_major_keeps_major_and_technology_backups_eligible(self):
+        cards = [
+            {"id": "kept", "lane": "world", "title": "重大国际事件", "date": "2026-11-29"},
+            {"id": "failed", "lane": "world", "title": "另一重大事件", "date": "2026-11-29"},
+            {"id": "backup", "lane": "world", "title": "第三项重大国际事件", "date": "2026-11-29"},
+            {"id": "tech", "lane": "world", "title": "人工智能芯片取得新进展", "date": "2026-11-29"},
+        ]
+        results = {"kept": ({"summary": "已核验"}, {}), "failed": ({}, {})}
+        remaining = evening_refill_candidates(cards, ["kept", "failed"], results)
+        self.assertEqual({row["id"] for row in remaining}, {"backup", "tech"})
+
+    def test_missing_policy_uses_bounded_official_search(self):
+        class Tools:
+            def __init__(self):
+                self.queries = []
+            def search(self, query):
+                self.queries.append(query)
+                return [{"title": "国家医保局发布医疗服务新规", "url": "https://www.nhsa.gov.cn/art/x",
+                         "date": "2026-11-29", "snippet": "新规明确全国医疗服务办理要求、实施时间、适用机构、患者查询渠道和后续配套安排，并要求各地按期落实。"}]
+        tools = Tools()
+        cards, trace = evening_supplements(tools, "2026-11-29", set(), {"policy"})
+        self.assertEqual(len(tools.queries), 1)
+        self.assertEqual(cards[0]["lane"], "policy")
+        self.assertTrue(cards[0]["official"])
+        self.assertEqual(trace["added"], 1)
 
 
 class ChannelContributionAudit(TestCase):

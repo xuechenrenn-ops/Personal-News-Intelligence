@@ -6,9 +6,11 @@ from urllib.parse import urlsplit
 from experiments.run import api_json
 from experiments.stage2.channels import hints
 
-TOOL_PRICE = 5_000
-MAX_TOOLS = 5
-NEWS = ("chinanews.com.cn", "bbc.co.uk", "bbc.com", "aljazeera.com", "nhsa.gov.cn")
+TOOL_PRICE = 5_000  # Historical experiment compatibility; production does not use cost accounting.
+MAX_TOOLS = 8
+NEWS = ("chinanews.com.cn", "bbc.co.uk", "bbc.com", "aljazeera.com", "nhsa.gov.cn",
+        "nhc.gov.cn", "nmpa.gov.cn", "gov.cn", "miit.gov.cn", "xinhuanet.com")
+POLICY_SITES = ("nhsa.gov.cn", "nhc.gov.cn", "nmpa.gov.cn", "gov.cn")
 FUNDING = ("nsfc.gov.cn",)
 MEETINGS = ("sportsmed.org", "aaos.org", "esska.org", "coa.org.cn")
 NOTICE = re.compile(r"申报|指南|征集|submission|registration|annual meeting|congress|会议|年会", re.I)
@@ -39,26 +41,18 @@ class SearchFetch:
     def call(self, name, payload):
         if len(self.calls) >= self.limit:
             return {}
-        entry = {"tool": name, "max_micro_cny": TOOL_PRICE, "status": "uncertain"}
+        entry = {"tool": name, "status": "pending"}
         self.calls.append(entry)
         try:
             result = self.transport("https://api.deepseek.com/v1/tools/" + name, self.headers, payload)
         except RuntimeError as exc:
-            # Official pricing: "Search/Fetch API 每 1,000 次成功请求 5元".
-            # A failed request (HTTP error / transport error) is not a successful
-            # request and is therefore not billed.
             entry["status"] = str(exc) if re.fullmatch(r"HTTP_\d+", str(exc)) else "transport_error"
-            entry["observed_peak_micro_cny"] = 0
             return {}
         if not isinstance(result, dict):
             entry["status"] = "malformed_response"
-            entry["observed_peak_micro_cny"] = 0
             return {}
         useful = result.get("results") if name == "search" else result.get("content")
-        entry["status"] = "billable" if useful else "empty"
-        # A 200 response is a successful request and is billed per the official
-        # per-successful-request rule, whether or not the body carries content.
-        entry["observed_peak_micro_cny"] = TOOL_PRICE
+        entry["status"] = "ok" if useful else "empty"
         return result
 
     def search(self, query):
@@ -112,34 +106,50 @@ def enrich_news(tools, cards):
     return trace
 
 
-def evening_events(tools, as_of, seen_urls):
-    """Bounded gap-fill for evening major events. One search, no repeat queries.
-
-    Triggered only when the collected world pool is thin. Returns world-lane
-    cards shaped like news_card output, deduped against already-known URLs.
-    """
+def evening_supplements(tools, as_of, seen_urls, missing):
+    """Run at most one targeted search per missing evening section."""
     day = date.fromisoformat(as_of)
-    rows = tools.search(
-        f"重大政策 公共卫生 科技突破 重要决定 lang:zh,en after:{day - timedelta(days=3)}")
     cards = []
-    for row in rows:
-        if not isinstance(row, dict):
+    result_count = 0
+    queries = {
+        "policy": (f"中国 医保 卫健 药监 医疗服务 最新政策 site:gov.cn OR site:nhsa.gov.cn OR site:nhc.gov.cn OR site:nmpa.gov.cn after:{day - timedelta(days=3)}", POLICY_SITES),
+        "major": (f"国内外 重大事件 公共卫生 重要决定 lang:zh,en after:{day - timedelta(days=3)}", NEWS),
+        "technology": (f"人工智能 芯片 科技产业 重大进展 lang:zh,en after:{day - timedelta(days=3)}", NEWS),
+    }
+    for lane in ("policy", "major", "technology"):
+        if lane not in missing:
             continue
-        title, url = row.get("title"), row.get("url")
-        if not isinstance(title, str) or not isinstance(url, str) or url in seen_urls:
-            continue
-        if not on_site(url, NEWS + ("gov.cn", "miit.gov.cn", "cmse.gov.cn")):
-            continue
-        stamp = str(row.get("date") or "")[:10]
-        if stamp != as_of:
-            continue
-        cards.append({"id": "EVT-" + re.sub(r"\W+", "", url)[-12:], "lane": "world",
-                      "title": title, "source": urlsplit(url).hostname or "",
-                      "date": as_of, "url": url, "primary": True,
-                      "evidence": excerpt(str(row.get("content") or row.get("snippet") or ""),
-                                          title)[:720],
-                      "source_scope": "DeepSeek Search 节选"})
-    return cards, {"results": len(rows), "added": len(cards)}
+        query, sites = queries[lane]
+        rows = tools.search(query)
+        result_count += len(rows)
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            title, url = row.get("title"), row.get("url")
+            if not isinstance(title, str) or not isinstance(url, str) or url in seen_urls or not on_site(url, sites):
+                continue
+            stamp = str(row.get("date") or "")[:10]
+            try:
+                published = date.fromisoformat(stamp)
+            except ValueError:
+                continue
+            raw_evidence = str(row.get("content") or row.get("snippet") or "")
+            evidence = excerpt(raw_evidence, title)[:720] or re.sub(r"\s+", " ", raw_evidence).strip()[:720]
+            if not day - timedelta(days=3) <= published <= day or len(evidence) < 20:
+                continue
+            policy = lane == "policy"
+            cards.append({"id": ("POL-" if policy else "EVT-") + re.sub(r"\W+", "", url)[-12:],
+                          "lane": "policy" if policy else "world", "title": title,
+                          "source": urlsplit(url).hostname or "", "date": stamp, "url": url,
+                          "primary": True, "official": policy, "evidence": evidence,
+                          "source_scope": "官方搜索线索" if policy else "DeepSeek Search 节选"})
+            seen_urls.add(url)
+    return cards, {"results": result_count, "added": len(cards), "missing": sorted(missing)}
+
+
+def evening_events(tools, as_of, seen_urls):
+    """Compatibility wrapper for historical experiments."""
+    return evening_supplements(tools, as_of, seen_urls, {"major", "technology"})
 
 
 def alerts(tools, as_of, old):

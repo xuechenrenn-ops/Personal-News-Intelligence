@@ -1,7 +1,7 @@
 """Regression tests for restored retrieval features (2026-11-27).
 
 Covers the functions restored after the completeness audit:
-- Tavily free-quota call chain (key + credit_limit wiring, paygo guard)
+- bounded Tavily production call chain plus legacy experiment quota guards
 - DeepSeek academic() medical gap-fill for the morning edition
 - Evening major-event gap-fill (trigger condition + URL dedupe)
 - source_report / tool_calls / channel_contribution run audit
@@ -42,12 +42,12 @@ def _run_prepare(tools, edition, *, headlines=None, cards=None, env=None):
     """Run prepare_preview with all network helpers stubbed out."""
     from experiments.v14 import pipeline as P
 
-    collected = {"key": "unset", "credit_limit": "unset"}
+    collected = {"key": "unset", "search_limit": "unset"}
 
-    def fake_collect(days, *, key=None, credit_limit=0, state=None,
+    def fake_collect(days, *, key=None, search_limit=0, state=None,
                      allow_possible=False, crossref_search=False):
         collected["key"] = key
-        collected["credit_limit"] = credit_limit
+        collected["search_limit"] = search_limit
         return {days[0].isoformat(): list(cards or [])}, {}
 
     patches = [
@@ -124,17 +124,17 @@ class TavilyFreeQuotaGuard(TestCase):
         self.assertEqual(result, {}, "no room must block search")
         self.assertFalse(account.get("available_before"))
 
-    def test_collect_receives_key_and_bounded_credit_limit(self):
-        """prepare_preview must pass TAVILY_KEY and a bounded credit limit to collect()."""
+    def test_collect_receives_key_and_bounded_request_limit(self):
+        """prepare_preview must pass TAVILY_KEY and a bounded request limit to collect()."""
         _, collected = _run_prepare(FakeTools(), "morning", env={"TAVILY_KEY": "free-key"})
         self.assertEqual(collected["key"], "free-key")
-        self.assertEqual(collected["credit_limit"], 4, "credit limit must be bounded")
+        self.assertEqual(collected["search_limit"], 4, "request limit must be bounded")
 
     def test_no_key_means_no_credit_limit(self):
         """Without TAVILY_KEY the call chain must stay off."""
         _, collected = _run_prepare(FakeTools(), "morning", env={"TAVILY_KEY": ""})
         self.assertIsNone(collected["key"])
-        self.assertEqual(collected["credit_limit"], 0)
+        self.assertEqual(collected["search_limit"], 0)
 
 
 class AcademicGapFill(TestCase):
@@ -180,15 +180,15 @@ class EveningEventGapFill(TestCase):
                          "official": True, "evidence": "方案内容"}]
         tools = FakeTools(rows=[])
         _run_prepare(tools, "evening", headlines=world_strong)
-        self.assertFalse(any("重大" in q for kind, q in tools.calls),
+        self.assertFalse(any(q.startswith("国内外 重大事件") for kind, q in tools.calls),
                          f"gap-fill must not repeat when coverage is strong; calls={tools.calls}")
 
     def test_evening_events_dedupes_known_urls(self):
         seen = {"https://www.gov.cn/x/1"}
         tools = FakeTools(rows=[{"title": "重大政策发布", "url": "https://www.gov.cn/x/1",
-                                 "date": "2026-11-27", "snippet": "内容"},
+                                 "date": "2026-11-27", "snippet": "国务院发布重要政策，明确实施范围、执行时间、责任部门和后续公开查询渠道。"},
                                 {"title": "另一重大决定", "url": "https://www.gov.cn/x/2",
-                                 "date": "2026-11-27", "snippet": "内容"}])
+                                 "date": "2026-11-27", "snippet": "国务院发布另一项重要决定，明确实施范围、执行时间、责任部门和后续配套安排。"}])
         cards, trace = evening_events(tools, "2026-11-27", seen)
         self.assertEqual(len(cards), 1, "already-known URL must be deduped")
         self.assertEqual(trace["added"], 1)

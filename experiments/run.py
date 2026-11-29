@@ -71,14 +71,15 @@ def peak_cost(usage, input_limit, output_limit):
 
 
 class Flash:
-    def __init__(self, key, reserved, *, max_reservation=MAX_RUN_RESERVATION, max_requests=MAX_REQUESTS):
+    def __init__(self, key, reserved=None, *, max_reservation=MAX_RUN_RESERVATION, max_requests=MAX_REQUESTS):
         self.headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
         self.reserved = reserved
         self.remaining = reserved
         self.observed_spent = 0
         self.calls = []
         self.max_requests = max_requests
-        if not 0 < reserved <= max_reservation:
+        self.cost_guard = reserved is not None
+        if self.cost_guard and not 0 < reserved <= max_reservation:
             raise RuntimeError("Invalid run reservation")
 
     def balance_micro_cny(self):
@@ -92,6 +93,8 @@ class Flash:
         raise RuntimeError("Verified CNY balance unavailable")
 
     def check_balance(self):
+        if not self.cost_guard:
+            return None
         balance = self.balance_micro_cny()
         if balance < self.reserved:
             raise RuntimeError("Verified CNY balance insufficient")
@@ -107,14 +110,14 @@ class Flash:
         if not candidates:
             return []
         user, input_limit, estimate = self.reservation(prompt, candidates, max_tokens)
-        if len(self.calls) >= self.max_requests or estimate > self.remaining:
+        if len(self.calls) >= self.max_requests or (self.cost_guard and estimate > self.remaining):
             raise RuntimeError("Run reservation exhausted")
-        # Never recycle this request's estimate, even after a timeout or a smaller bill.
-        self.remaining -= estimate
-        entry = {"phase": phase, "reserved_micro_cny": estimate, "model": MODEL,
-                 "thinking": thinking, "max_output_tokens": max_tokens}
+        entry = {"phase": phase, "model": MODEL, "thinking": thinking, "max_output_tokens": max_tokens}
+        if self.cost_guard:
+            self.remaining -= estimate
+            entry["reserved_micro_cny"] = estimate
         self.calls.append(entry)
-        print("RESERVATION " + json.dumps(entry), flush=True)
+        print(("RESERVATION " if self.cost_guard else "MODEL_REQUEST ") + json.dumps(entry), flush=True)
         started = time.monotonic()
         response = api_json(
             "https://api.deepseek.com/chat/completions", self.headers,
@@ -127,8 +130,9 @@ class Flash:
              "response_format": {"type": "json_object"}},
         )
         usage = response.get("usage") or {}
-        entry["peak_estimate_micro_cny"] = peak_cost(usage, input_limit, max_tokens)
-        self.observed_spent += entry["peak_estimate_micro_cny"]
+        if self.cost_guard:
+            entry["peak_estimate_micro_cny"] = peak_cost(usage, input_limit, max_tokens)
+            self.observed_spent += entry["peak_estimate_micro_cny"]
         for field in ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens",
                       "prompt_cache_miss_tokens"):
             if type(usage.get(field)) is int:

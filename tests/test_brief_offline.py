@@ -13,7 +13,7 @@ from experiments.run import Flash
 from experiments.discover import collect_live_cards
 from experiments.v14.pipeline import prepare_preview
 from pni.presentation import document, measure, plan, render
-from pni.production import DAILY, TOOLS, TOOL_PRICE, V17_MODEL_REQUESTS
+from pni.production import V17_MODEL_REQUESTS
 from pni.review_v17 import reviewed_messages
 
 
@@ -242,14 +242,13 @@ class OfflineBriefTests(TestCase):
         self.assertEqual(result["candidate_audit"]["rank_batches"][0]["error"], "RuntimeError")
         self.assertNotEqual(result["gate"][POLICY["id"]]["lead"], "accepted")
 
-    def test_rank_write_verify_twice_under_real_flash_reservation_guard(self):
+    def test_rank_write_verify_twice_under_model_request_guard(self):
         guide = RCT | {"id": "guide", "pmid": "guide", "url": "https://example.org/guide",
                        "title": "Clinical practice guideline for rotator cuff rehabilitation"}
         distractors = [news(f"n-{i}", f"地区议会公布财政档案第{i}号", "地区档案整理，没有公布新政策。",
                             f"https://example.org/{i}", f"source-{i}") for i in range(20)]
         editor = ScriptedEditor(COPY | {"guide": COPY[RCT["id"]]}, reject={"guide"})
-        provider = Flash("offline-placeholder", DAILY - TOOLS * TOOL_PRICE,
-                         max_reservation=DAILY, max_requests=V17_MODEL_REQUESTS)
+        provider = Flash("offline-placeholder", max_requests=V17_MODEL_REQUESTS)
 
         def api(url, headers, payload):
             packet = json.loads(payload["messages"][1]["content"])
@@ -262,7 +261,7 @@ class OfflineBriefTests(TestCase):
         with patch("experiments.run.api_json", side_effect=api):
             result = replay(self.folder, provider, [ORTHO, MED, RCT, guide], [POLICY, *distractors, SPACE])
         self.assertEqual(len(provider.calls), 6)
-        self.assertGreaterEqual(provider.remaining, 0)
+        self.assertTrue(all("reserved_micro_cny" not in row for row in provider.calls))
         self.assertEqual(result["counts"], {"medical": 3, "policy": 1, "world": 1})
 
     def test_live_collectors_parse_rss_and_official_date_path_with_mocked_http(self):

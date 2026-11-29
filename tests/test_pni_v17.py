@@ -3,7 +3,6 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from pni import curation
-from pni.acceptance_v17 import check_month
 from pni.editorial import clean_repeated_terms, shoulder_trial_result
 from pni.presentation import document, measure, plan
 from pni.production import deliver_html
@@ -66,11 +65,6 @@ class V17Tests(TestCase):
         self.assertEqual(curation.field(rows["robot"]), "clinical")
         ranked = curation.candidates(list(rows.values()), {}, DAY.isoformat(), limit=3)
         self.assertEqual([row["id"] for row in ranked], ["model", "other", "guide"])
-
-    def test_month_ceiling_projects_remaining_production(self):
-        self.assertLessEqual(check_month({}, DAY)["projected_month_max"], 10_000_000)
-        with self.assertRaises(RuntimeError):
-            check_month({"budgets": {"2026-11": {"reserved": 9_000_000}}}, DAY)
 
     def test_original_numbers_required(self):
         evidence = ("At 3 months, the CBPT group had lower activity-related VAS scores than the control group "

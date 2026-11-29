@@ -1,5 +1,4 @@
 """One controlled cloud acceptance, with separate generation and delivery claims."""
-from calendar import monthrange
 from datetime import datetime
 from hashlib import sha256
 import argparse
@@ -13,9 +12,9 @@ import requests
 from experiments.discover import CST
 from experiments.run import Flash
 from experiments.v14.pipeline import prepare_preview
-from experiments.v15.sources import SearchFetch, TOOL_PRICE
+from experiments.v15.sources import SearchFetch
 from pni.presentation import document, measure, plan
-from pni.production import DAILY, MONTHLY, TOOLS, V17_MODEL_REQUESTS, FILES, GitHubState, PushPlus, deliver_html
+from pni.production import TOOLS, V17_MODEL_REQUESTS, FILES, GitHubState, PushPlus, deliver_html
 
 IDENTIFIER = "pni-v17-selection-acceptance-20261126"
 
@@ -33,21 +32,6 @@ def claim_once(step):
         raise RuntimeError(f"Acceptance claim denied (HTTP {response.status_code})")
 
 
-def check_month(state, day):
-    month = day.isoformat()[:7]
-    previous = state.get("budgets", {}).get(month, {}).get("reserved", 0)
-    # Scheduled production is retained. Reserve every remaining calendar slot,
-    # including today if it has no production reservation yet.
-    unclaimed = sum(
-        day.replace(day=number).isoformat() not in state.get("runs", {})
-        for number in range(day.day, monthrange(day.year, day.month)[1] + 1)
-    )
-    maximum = previous + (unclaimed + 1) * DAILY
-    if maximum > MONTHLY:
-        raise RuntimeError("Acceptance reservation would breach the shared monthly ceiling")
-    return {"production_reserved": previous, "acceptance_reserved": DAILY, "projected_month_max": maximum}
-
-
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -55,16 +39,12 @@ def write_json(path, value):
 def generate(output):
     day = datetime.now(CST).date()
     state = GitHubState(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"]).data
-    budget = check_month(state, day)
     claim_once("generate")
-    provider = Flash(os.environ["DEEPSEEK_API_KEY"], DAILY - TOOLS * TOOL_PRICE,
-                     max_reservation=DAILY, max_requests=V17_MODEL_REQUESTS)
+    provider = Flash(os.environ["DEEPSEEK_API_KEY"], max_requests=V17_MODEL_REQUESTS)
     web = SearchFetch(provider.headers, TOOLS)
-    report = {"day": day.isoformat(), "budget": budget}
+    report = {"day": day.isoformat()}
     output.mkdir(parents=True, exist_ok=True)
     try:
-        if provider.check_balance() < DAILY:
-            raise RuntimeError("Insufficient balance for acceptance reservation")
         with TemporaryDirectory(prefix="pni-v17-acceptance-") as work:
             work = Path(work)
             index, health = work / "history.json", work / "source-health.json"
@@ -87,11 +67,8 @@ def generate(output):
         report["parts"] = manifest
     finally:
         report.update(model_calls=provider.calls, search_fetch_calls=web.calls)
-        report["estimated_micro_cny"] = sum(
-            row.get("peak_estimate_micro_cny", row["reserved_micro_cny"]) for row in provider.calls
-        ) + sum(row.get("observed_peak_micro_cny", row["max_micro_cny"]) for row in web.calls)
         write_json(output / "audit.json", report)
-        print(json.dumps({key: report.get(key) for key in ("day", "budget", "selection", "counts", "parts", "estimated_micro_cny")},
+        print(json.dumps({key: report.get(key) for key in ("day", "selection", "counts", "parts")},
                          ensure_ascii=False), flush=True)
 
 

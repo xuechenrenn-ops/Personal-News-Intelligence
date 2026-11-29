@@ -10,12 +10,11 @@ from unittest.mock import Mock, patch
 
 from experiments.discover import CST, TECH_SOURCE, medical_card
 from experiments.run import Flash
-from experiments.v15.sources import TOOL_PRICE
 from experiments.v14.pipeline import copy_packet, prepare_preview, write_verified
 from news_push import _pubmed_records, fetch_official_page_candidates
 from pni.editions import EDITIONS
 from pni.presentation import document, measure, plan_edition
-from pni.production import DAILY, MONTHLY, FILES, claim, deliver_html, edition_messages, exclusion_history, main
+from pni.production import FILES, claim, deliver_html, edition_messages, exclusion_history, main
 from tests.test_brief_offline import COPY, DAY, LOW, MED, ORTHO, POLICY, RCT, SPACE, ScriptedEditor, event, news
 from tests.test_pni_production import Ledger
 
@@ -109,22 +108,18 @@ class EditionTests(TestCase):
         no_network.start()
         self.addCleanup(no_network.stop)
 
-    def test_schedule_keys_budget_and_legacy_migration(self):
+    def test_schedule_keys_and_legacy_cost_migration(self):
         ledger = Ledger()
+        ledger.data["budgets"] = {DAY[:7]: {"reserved": 9_999_999, "observed": 9_999_999}}
         self.assertEqual(EDITIONS["morning"]["cron"], "30 22 * * *")
-        morning = claim(ledger, DAY, "daily", "1", "morning")
+        self.assertIsNotNone(claim(ledger, DAY, "daily", "1", "morning"))
         self.assertIsNotNone(claim(ledger, DAY, "daily", "2", "evening"))
         self.assertIsNone(claim(ledger, DAY, "daily", "3", "morning"))
         self.assertIsNone(claim(ledger, DAY, "daily", "3"))
-        self.assertEqual(morning["reservation_micro_cny"], 1_000_000)
-        self.assertEqual(ledger.data["budgets"][DAY[:7]]["reserved"], 2_000_000)
-        ledger.data["budgets"][DAY[:7]]["observed"] = MONTHLY - 100
-        with self.assertRaises(RuntimeError):
-            claim(ledger, "2026-11-27", "daily", "4", "evening")
-        self.assertNotIn("2026-11-27:evening", ledger.data["runs"])
+        self.assertNotIn("budgets", ledger.data)
+        self.assertIsNotNone(claim(ledger, "2026-11-27", "daily", "4", "evening"))
         other = Ledger()
         claim(other, DAY, "daily", "1")
-        self.assertEqual(other.data["budgets"][DAY[:7]]["reserved"], DAILY)
         self.assertIsNone(claim(other, DAY, "daily", "2", "evening"))
 
     def test_schedule_accepts_only_current_beijing_slot_within_window(self):
@@ -380,7 +375,7 @@ class EditionTests(TestCase):
                 self.assertEqual(rows[0]["evidence_status"], "detail_fetched")
                 self.assertTrue(rows[0]["published_at"].endswith("+08:00"))
 
-    def test_reserved_model_budgets_run_through_the_actual_provider_guard(self):
+    def test_editions_run_with_the_bounded_model_request_guard(self):
         scripted = ScriptedEditor(SAMPLE, events=("space", "network"))
 
         def fake_api(url, headers, payload):
@@ -392,20 +387,12 @@ class EditionTests(TestCase):
                     "choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"items": answer})}}]}
 
         for edition, settings in EDITIONS.items():
-            budget = settings["reservation"]
-            provider = Flash("local-tests-only", budget - settings["tools"] * TOOL_PRICE,
-                             max_reservation=budget, max_requests=6)
+            provider = Flash("local-tests-only", max_requests=6)
             with patch("experiments.run.api_json", side_effect=fake_api):
                 result, briefs = replay(self.root / edition, edition, editor=provider)
             self.assertEqual(len(edition_messages(briefs, DAY, edition, result)[0][0].articles), 3)
             self.assertEqual(len(provider.calls), 3)
-            self.assertGreater(provider.remaining, 0)
-
-    def test_preview_budget_is_separate_from_production_ceiling(self):
-        from pni.production import DAILY, PREVIEW_RESERVATION
-        self.assertEqual(DAILY, 300_000)
-        self.assertEqual(PREVIEW_RESERVATION, {"morning": 1_000_000, "evening": 1_000_000})
-        self.assertLessEqual(PREVIEW_RESERVATION["morning"] + PREVIEW_RESERVATION["evening"], 2_000_000)
+            self.assertTrue(all("reserved_micro_cny" not in row for row in provider.calls))
 
     def test_flash_tracks_observed_spent_separately_from_reservation(self):
         provider = Flash("local-tests-only", 100_000, max_reservation=200_000)

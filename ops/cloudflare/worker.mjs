@@ -6,11 +6,22 @@ const TARGETS = {
 const EDITIONS = { "30 22 * * *": "morning", "30 11 * * *": "evening" };
 const WINDOW_MS = 2 * 60 * 60 * 1000;
 
+function acceptanceSlot(env, cron) {
+  if (!env.PNI_ACCEPTANCE_SLOTS) return null;
+  try {
+    const slot = JSON.parse(env.PNI_ACCEPTANCE_SLOTS)[cron];
+    return slot && ["morning", "evening"].includes(slot.edition) && typeof slot.id === "string" ? slot : null;
+  } catch {
+    return null;
+  }
+}
+
 export default {
   async scheduled(controller, env) {
     const mode = env.PNI_DISPATCH_TARGET?.trim() || "probe";
     const target = Object.hasOwn(TARGETS, mode) ? TARGETS[mode] : null;
-    const edition = EDITIONS[controller.cron];
+    const acceptance = acceptanceSlot(env, controller.cron);
+    const edition = acceptance?.edition || EDITIONS[controller.cron];
     const triggerMs = controller.scheduledTime;
     if (!target || !edition || !Number.isFinite(triggerMs)) {
       console.error(JSON.stringify({ event: "invalid_schedule_configuration" }));
@@ -18,12 +29,15 @@ export default {
     }
 
     const beijingDate = new Date(triggerMs + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const slotTime = edition === "morning" ? "06:30:00" : "19:30:00";
+    const slotTime = acceptance
+      ? new Date(triggerMs + 8 * 60 * 60 * 1000).toISOString().slice(11, 19)
+      : edition === "morning" ? "06:30:00" : "19:30:00";
     const inputs = {
       beijing_date: beijingDate,
       edition,
       scheduled_beijing: beijingDate + "T" + slotTime + "+08:00",
     };
+    if (acceptance) inputs.acceptance_id = acceptance.id;
     const scheduledMs = Date.parse(inputs.scheduled_beijing);
     const startedMs = Date.now();
     const context = {

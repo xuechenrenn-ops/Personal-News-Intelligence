@@ -13,16 +13,13 @@ import requests
 from experiments.discover import CST
 from experiments.run import Flash
 from experiments.v14.pipeline import identities, prepare_preview
-from experiments.v15.sources import SearchFetch, TOOL_PRICE
+from experiments.v15.sources import SearchFetch
 from pni.editions import EDITIONS, edition_for_cron
 from pni.presentation import measure, plan, plan_edition
 from pni.schedule_inputs import parse_dispatch_slot
 
-DAILY = 300_000  # Production ceiling; unchanged for monthly protection.
-MONTHLY = 10_000_000
 TOOLS = 5
 V17_MODEL_REQUESTS = 10  # Allow rank, targeted repair, verify and one bounded reserve pass.
-PREVIEW_RESERVATION = {"morning": 1_000_000, "evening": 1_000_000}  # Research-only, local preview.
 STATE_BRANCH = "pni-production-state"
 STATE_FILE = "pni-state.json"
 ACCEPTANCE_PATH = Path(".github/pni-acceptance.json")
@@ -79,60 +76,26 @@ class GitHubState:
         self.save()
 
 
-def monthly_exposure(data, month):
-    ledger = data.get("budgets", {}).get(month, {})
-    runs = [row for day, row in data.get("runs", {}).items() if day[:7] == month]
-    runs.extend(ledger.get("acceptance_runs", {}).values())
-    pending = sum(row.get("uncertain_micro_cny", 0) if "estimate_micro_cny" in row
-                  else row.get("reservation_micro_cny", DAILY) for row in runs)
-    return ledger.get("observed", 0) + pending
-
-
-def settle_usage(ledger, batch, observed, uncertain):
-    if observed + uncertain > batch.get("reservation_micro_cny", DAILY):
-        raise RuntimeError("Recorded API exposure exceeded the run reservation")
-    if "estimate_micro_cny" in batch:
-        return
-    ledger["observed"] += observed
-    batch.update(estimate_micro_cny=observed, uncertain_micro_cny=uncertain)
-
-
-def metered_usage(model_calls, tool_calls):
-    # Use the existing peak rate for measured model usage. Unmeasured requests
-    # keep their individual allowance in the exposure, outside observed spend.
-    observed = sum(row.get("peak_estimate_micro_cny", 0) for row in model_calls)
-    observed += sum(row["max_micro_cny"] for row in tool_calls if row["status"] == "billable")
-    uncertain = sum(row["reserved_micro_cny"] for row in model_calls if "peak_estimate_micro_cny" not in row)
-    uncertain += sum(row["max_micro_cny"] for row in tool_calls
-                     if row["status"] in {"uncertain", "transport_error", "malformed_response"})
-    return observed, uncertain
-
-
-def claim(state, day, mode, run_id, edition=None):
+def claim(state, day, mode, run_id, edition=None, identity=None):
     d = state.data
     runs = d.setdefault("runs", {})
-    key = f"{day}:{edition}" if edition else day
+    key = identity or (f"{day}:{edition}" if edition else day)
     if (key in runs or day in runs or (edition is None and any(f"{day}:{slot}" in runs for slot in EDITIONS))
-            or (mode == "acceptance" and d.get("acceptance"))):
+            or (mode == "acceptance" and not identity and d.get("acceptance"))):
         return None
-    month = day[:7]
-    budgets = d.setdefault("budgets", {})
-    ledger = budgets.setdefault(month, {"reserved": 0, "observed": 0})
-    reservation = EDITIONS[edition]["reservation"] if edition else DAILY
-    if monthly_exposure(d, month) + reservation > MONTHLY:
-        raise RuntimeError("Monthly reservation would exceed CNY 10")
-    # Retain the historical cumulative column for rollback. It is not spend.
-    ledger["reserved"] += reservation
+    # V1.8 removes the obsolete production cost ledger and all related gates.
+    d.pop("budgets", None)
     batch = {"run_id": run_id, "mode": mode, "state": "reserved", "lanes": {}}
     if edition:
-        batch.update(edition=edition, reservation_micro_cny=reservation)
+        batch["edition"] = edition
     runs[key] = batch
     if mode == "acceptance":
-        d["acceptance"] = {"day": day, "run_id": run_id}
+        batch["acceptance_id"] = identity
+        if not identity:
+            d["acceptance"] = {"day": day, "run_id": run_id}
     cutoff = (datetime.fromisoformat(day).date() - timedelta(days=30)).isoformat()
     d["runs"] = {key: entry for key, entry in runs.items() if key[:10] >= cutoff}
     d["history"] = [row for row in d.get("history", []) if row["day"] >= cutoff]
-    d["budgets"] = {key: row for key, row in sorted(budgets.items())[-12:]}
     state.save()
     return batch
 
@@ -274,8 +237,9 @@ def deliver_html(state, batch, day, messages, records, alerts, transport):
         key = f"part-{index}"
         if key in batch["lanes"]:
             continue
+        title = ("【上线验收】" if batch["mode"] == "acceptance" else "") + message.title
         details = {"sha256": sha256(message.html.encode()).hexdigest(),
-                   "title": message.title, **measure(message.html)}
+                   "title": title, **measure(message.html)}
         edition = batch.get("edition")
         urls = ({article.source_url for article in message.articles if article.source_url} if edition else
                 {url for article in message.articles for url in article.urls})
@@ -286,7 +250,7 @@ def deliver_html(state, batch, day, messages, records, alerts, transport):
             part = {**details, "status": "submission_unknown", "attempt": attempt}
             batch["lanes"][key] = part
             state.save()
-            response, code = submit(message.title, message.html)
+            response, code = submit(title, message.html)
             part.update(response)
             state.save()
             if code:
@@ -314,14 +278,10 @@ def edition_messages(briefs, day, edition, result, **kwargs):
                         priorities=priorities, **kwargs)
 
 
-def execute(mode, output, edition=None):
+def execute(mode, output, edition=None, acceptance_id=None):
     now = datetime.now(CST)
     day = now.date().isoformat()
     settings = EDITIONS[edition] if edition else {}
-    if mode == "preview" and edition in PREVIEW_RESERVATION:
-        reservation = PREVIEW_RESERVATION[edition]
-    else:
-        reservation = settings.get("reservation", DAILY)
     tools = settings.get("tools", TOOLS)
     key = os.environ["DEEPSEEK_API_KEY"].strip()
     if not key:
@@ -334,13 +294,11 @@ def execute(mode, output, edition=None):
         if not sender.token:
             raise RuntimeError("PushPlus token is missing")
         state = GitHubState(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
-        batch = claim(state, day, mode, os.environ["GITHUB_RUN_ID"], edition)
+        batch = claim(state, day, mode, os.environ["GITHUB_RUN_ID"], edition, acceptance_id)
         if batch is None:
             print("Duplicate batch skipped before any paid request or send.", flush=True)
             return
-    provider = Flash(key, reservation - tools * TOOL_PRICE, max_reservation=reservation, max_requests=V17_MODEL_REQUESTS)
-    if provider.check_balance() < reservation:
-        raise RuntimeError("DeepSeek balance below the complete daily reservation")
+    provider = Flash(key, max_requests=V17_MODEL_REQUESTS)
     web = SearchFetch(provider.headers, tools)
     from tempfile import TemporaryDirectory
 
@@ -355,17 +313,10 @@ def execute(mode, output, edition=None):
         result = prepare_preview(output / "result.json", provider, history_path=history,
                                  source_state=source_health, web=web, final_edit=True, v17=True, edition=edition)
         if result["as_of"] != day:
-            raise RuntimeError("Date crossed during the acquisition; the reservation is still recorded")
-        observed, uncertain = metered_usage(provider.calls, web.calls)
-        summary = {"mode": mode, "day": day, "counts": result["counts"],
-                   "estimate_micro_cny": observed, "uncertain_micro_cny": uncertain,
-                   "model_calls": len(provider.calls),
+            raise RuntimeError("Date crossed during the acquisition")
+        summary = {"mode": mode, "day": day, "counts": result["counts"], "model_calls": len(provider.calls),
                    "web_calls": len(web.calls), "provider_errors": len(result["errors"]),
                    "provider_failures": result["errors"]}
-        if edition:
-            summary["reserved_micro_cny"] = reservation
-            summary["model_tokens"] = {field: sum(row.get(field, 0) for row in provider.calls)
-                                       for field in ("prompt_tokens", "completion_tokens")}
         summary.update(selection=result["selection"], candidate_audit=result["candidate_audit"],
                        field_gate=result["gate"])
         audit = result.get("run_audit")
@@ -382,7 +333,6 @@ def execute(mode, output, edition=None):
         if state or edition:
             if state:
                 state.data["source_health"] = json.loads(source_health.read_text(encoding="utf-8"))
-                settle_usage(state.data["budgets"][day[:7]], batch, observed, uncertain)
                 batch["state"] = "prepared"
                 state.save()
             briefs = {lane: (output / "news-preview" / filename).read_text(encoding="utf-8")
@@ -476,6 +426,7 @@ def main():
         mode = "daily"
     elif event == "workflow_dispatch":
         requested_day = os.environ.get("PNI_MORNING_CATCH_UP_DATE", "").strip()
+        acceptance_id = os.environ.get("PNI_ACCEPTANCE_ID", "").strip()
         dispatched_slot = (
             os.environ.get("PNI_DISPATCH_DATE", ""),
             os.environ.get("PNI_DISPATCH_EDITION", ""),
@@ -488,7 +439,7 @@ def main():
                 print("Cloudflare production dispatch is disabled.", flush=True)
                 return
             _, edition, _ = dispatched_slot
-            nominal = parse_dispatch_slot(*dispatched_slot)
+            nominal = parse_dispatch_slot(*dispatched_slot, acceptance_id)
             now = datetime.now(CST)
             elapsed = now - nominal
             print(f"Cloudflare slot: edition={edition}, planned_beijing={nominal.isoformat()}, "
@@ -506,13 +457,16 @@ def main():
             edition = "morning"
         else:
             return archived_preview(output)
-        mode = "daily"
+        mode = "acceptance" if acceptance_id else "daily"
     else:
         raise RuntimeError("Unrecognized event")
     if mode == "daily" and not daily_enabled(now.date().isoformat(), os.environ.get("PNI_TRIAL_START")):
         print("The approved production start date has not been reached.", flush=True)
         return
-    execute(mode, output, edition)
+    if event == "workflow_dispatch" and acceptance_id:
+        execute(mode, output, edition, acceptance_id)
+    else:
+        execute(mode, output, edition)
 
 
 if __name__ == "__main__":

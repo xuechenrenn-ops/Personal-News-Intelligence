@@ -111,3 +111,20 @@ test("does not follow or retry an unexpected GitHub redirect", async (t) => {
   assert.equal(calls[0].redirect, "manual");
   assert.equal(messages.at(-1).status, 307);
 });
+
+test("temporary acceptance cron carries an isolated identity and actual Beijing slot", async (t) => {
+  const scheduledTime = Date.parse("2026-11-29T06:00:00Z");
+  const { calls } = setup(t, scheduledTime, [new Response(null, { status: 204 })]);
+  const slots = JSON.stringify({
+    "0 6 * * *": { edition: "morning", id: "acceptance-20261129-morning-1400" },
+  });
+  await worker.scheduled({ cron: "0 6 * * *", scheduledTime }, {
+    ...env, PNI_DISPATCH_TARGET: "production", PNI_ACCEPTANCE_SLOTS: slots,
+  });
+  assert.deepEqual(calls[0].body.inputs, {
+    beijing_date: "2026-11-29",
+    edition: "morning",
+    scheduled_beijing: "2026-11-29T14:00:00+08:00",
+    acceptance_id: "acceptance-20261129-morning-1400",
+  });
+});

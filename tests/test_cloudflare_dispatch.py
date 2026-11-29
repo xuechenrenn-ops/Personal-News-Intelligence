@@ -35,6 +35,21 @@ class CloudflareDispatchTests(unittest.TestCase):
                     self.assertEqual(execute.called, expected)
                     if expected:
                         self.assertEqual(execute.call_args.args[2], edition)
+                        self.assertEqual(len(execute.call_args.args), 3)
+
+    def test_acceptance_slot_is_isolated_and_not_limited_to_daily_time(self):
+        environment = {
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main", "RUNNER_TEMP": ".",
+            "PNI_SCHEDULE_SOURCE": "cloudflare", "PNI_DISPATCH_DATE": "2026-11-29",
+            "PNI_DISPATCH_EDITION": "morning", "PNI_DISPATCH_SCHEDULED_BEIJING": "2026-11-29T14:00:00+08:00",
+            "PNI_ACCEPTANCE_ID": "acceptance-20261129-morning-1400",
+        }
+        with patch("pni.production.execute") as execute, patch("pni.production.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.fromisoformat("2026-11-29T14:00:12+08:00")
+            with patch.dict(os.environ, environment, clear=True):
+                main()
+        execute.assert_called_once_with("acceptance", unittest.mock.ANY, "morning",
+                                        "acceptance-20261129-morning-1400")
 
     def test_disabled_or_invalid_dispatch_never_uses_preview_or_production(self):
         environment = {

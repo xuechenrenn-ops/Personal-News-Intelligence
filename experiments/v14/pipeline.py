@@ -110,10 +110,13 @@ def repair_results(provider, packet, proposals, verification):
             break
     if not pending:
         return []
-    needed = provider.reservation(REPAIR_RESULTS, pending, 650)[2]
-    mandatory = provider.reservation(VERIFY, verification, 640)[2]
-    budget_left = provider.reserved - getattr(provider, "observed_spent", provider.reserved)
-    if needed + mandatory + 12_000 > budget_left:
+    if getattr(provider, "cost_guard", False):
+        needed = provider.reservation(REPAIR_RESULTS, pending, 650)[2]
+        mandatory = provider.reservation(VERIFY, verification, 640)[2]
+        budget_left = provider.reserved - getattr(provider, "observed_spent", provider.reserved)
+        if needed + mandatory + 12_000 > budget_left:
+            return []
+    elif provider.max_requests - len(provider.calls) < 2:
         return []
     eligible = {row["id"]: row for row in pending}
     changed = []
@@ -288,11 +291,12 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
         # Scale output tokens with candidate count; keep a floor of 2200
         # so small batches do not regress below the historical limit.
         rank_tokens = max(2200, 900 + 55 * (len(world) + len(packet)))
-        tagged = provider("v17-score-reserve" if retry else "v14-score", rank_prompt,
+        tagged = provider("v17-score-refill" if retry else "v14-score", rank_prompt,
                           {"date": as_of, "papers": packet, "world": world},
                           max_tokens=rank_tokens)
         if audit is not None:
-            last = provider.calls[-1] if isinstance(provider, Flash) and provider.calls else {}
+            calls = getattr(provider, "calls", None)
+            last = calls[-1] if isinstance(calls, list) and calls else {}
             audit.setdefault("raw_scores", []).append({
                 "parsed": tagged,
                 "finish_reason": last.get("finish_reason", ""),
@@ -304,7 +308,8 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
         scores = score_rows(tagged, {row["id"] for row in packet})
     except (RuntimeError, ValueError, KeyError, TypeError) as error:
         if audit is not None:
-            last = provider.calls[-1] if isinstance(provider, Flash) and provider.calls else {}
+            calls = getattr(provider, "calls", None)
+            last = calls[-1] if isinstance(calls, list) and calls else {}
             audit["rank_batches"][-1]["error"] = (
                 "budget_or_request_limit" if str(error) == "Run reservation exhausted" else type(error).__name__)
             audit.setdefault("raw_scores", []).append({
@@ -487,7 +492,7 @@ def is_input_echo(row):
 
 
 def appraisal_fits(provider, selected, verification):
-    if not isinstance(provider, Flash):
+    if not getattr(provider, "cost_guard", False):
         return True
     mandatory = provider.reservation(VERIFY, verification, 640)[2]
     optional = provider.reservation(APPRAISE, [selected], 2800)[2]
@@ -523,7 +528,7 @@ def write_verified(provider, cards, *, supplementary=None, targeted_repair=False
                 EVENING_WRITE if edition == "evening" else "")
         tokens = 1900 if reserve else {"morning": 5000, "evening": 2600}.get(edition, 3950)
         rows = provider("v14-generate", prompt, packet, max_tokens=tokens if v17 else
-                        (3350 if isinstance(provider, Flash) and provider.reserved > 200_000 else 2700))
+                        (3350 if getattr(provider, "reserved", 0) and provider.reserved > 200_000 else 2700))
         if not isinstance(rows, list):
             raise ValueError("Malformed draft")
     except (RuntimeError, ValueError, KeyError, TypeError) as error:
@@ -552,7 +557,7 @@ def write_verified(provider, cards, *, supplementary=None, targeted_repair=False
                  and {"m", "r"} <= row["evidence"].keys()), None)
     verification = [{"record": row, "proposed": proposals[row["id"]]} for row in packet if row["id"] in proposals]
     repaired = []
-    if targeted_repair and isinstance(provider, Flash):
+    if targeted_repair and hasattr(provider, "max_requests") and hasattr(provider, "calls"):
         try:
             repaired = repair_results(provider, packet, proposals, verification)
         except (RuntimeError, ValueError, KeyError, TypeError) as error:
@@ -655,25 +660,34 @@ def eligible_papers(ranked, scores):
             and meets_quality(scores.get(card["id"], {}))]
 
 
+def evening_refill_candidates(headlines, selected_ids, results):
+    """Return candidates for section deficits after verification, not merely after ranking."""
+    verified = {"major": 0, "technology": 0}
+    for card in headlines:
+        if card["id"] in selected_ids and results.get(card["id"], ({}, {}))[0].get("summary"):
+            verified[news_topic(card)] += 1
+    needed = {"major": max(0, 2 - verified["major"]),
+              "technology": max(0, 1 - verified["technology"])}
+    return [card for card in headlines if card["lane"] == "world" and card["id"] not in selected_ids
+            and needed[news_topic(card)] > 0]
+
+
 def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, results, audit,
                world_ids, old, live, edition=None):
     """One bounded second pass. Preserve already verified items if it fails."""
     attempted = {card["id"] for card in candidates}
     passed = [card for card in candidates if results.get(card["id"], ({}, {}))[0].get("result")]
     missing = curation.missing_slots(passed) if edition != "evening" else set()
-    attempted_world = {key for batch in audit["rank_batches"] for key in batch["world"]}
-    remaining_world = [card for card in headlines if card["lane"] == "world" and card["id"] not in attempted_world]
+    remaining_world = evening_refill_candidates(headlines, world_ids, results) if edition == "evening" else []
     need_world = not any(results.get(key, ({}, {}))[0].get("summary") for key in world_ids)
-    if edition == "evening":
-        verified_topics = {news_topic(card) for card in headlines if card["id"] in world_ids
-                           and results.get(card["id"], ({}, {}))[0].get("summary")}
-        remaining_world = [card for card in remaining_world if news_topic(card) not in verified_topics]
-    else:
+    if edition != "evening":
+        attempted_world = {key for batch in audit["rank_batches"] for key in batch["world"]}
+        remaining_world = [card for card in headlines if card["lane"] == "world" and card["id"] not in attempted_world]
         remaining_world = remaining_world if need_world else []
     audit["missing_after_first_draft"] = sorted(missing)
     if not missing and not remaining_world:
         return [], [], {}, {}, []
-    if isinstance(provider, Flash):
+    if getattr(provider, "cost_guard", False):
         # Use the observed peak token cost, not the conservative reservation ledger.
         # Reservation is intentionally pessimistic and must not block a bounded reserve pass.
         budget_left = provider.reserved - provider.observed_spent
@@ -697,7 +711,7 @@ def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, re
                                  for card in widened})
     pending = [card for card in backups if card["id"] not in scores
                and curation.SLOT.get(curation.field(card)) in uncovered]
-    if isinstance(provider, Flash) and provider.max_requests - len(provider.calls) < 2 + bool(pending or remaining_world):
+    if hasattr(provider, "max_requests") and provider.max_requests - len(provider.calls) < 2 + bool(pending or remaining_world):
         audit["reserve"] = "insufficient_model_requests"
         return [], [], {}, {}, []
     _, extra_scores, extra_world = ranked_candidates(
@@ -771,7 +785,7 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
             dated, source_report = collect([date.fromisoformat(as_of)], state=state_path, allow_possible=True,
                                            crossref_search=True,
                                            key=tavily_key or None,
-                                           credit_limit=EDITIONS.get(edition, {}).get("tavily_credits", 0)
+                                            search_limit=EDITIONS.get(edition, {}).get("search_limit", 0)
                                            if tavily_key else 0)
             cards = dated[as_of]
     else:
@@ -803,13 +817,14 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
             source_report["official_calendar"] = calendar
             dated_alerts = [notice for notice in meetings if not identities(notice) & old]
     elif web and edition == "evening":
-        from experiments.v15.sources import evening_events
+        from experiments.v15.sources import evening_supplements
         seen_urls = {c.get("url", "") for c in headlines} | {c.get("url", "") for c in cards}
-        strong = [c for c in headlines if c["lane"] == "world" and c.get("official")]
-        if len(strong) < 1 and len(web.calls) < web.limit:
-            supplement, event_trace = evening_events(web, as_of, seen_urls)
-            source_report["evening_events"] = {**event_trace, "trigger": "thin_major_event_coverage",
-                                               "strong_existing": len(strong)}
+        topics = {news_topic(c) for c in headlines if c["lane"] == "world"}
+        missing = ({"policy"} if not any(c["lane"] == "policy" for c in headlines) else set())
+        missing |= {topic for topic in ("major", "technology") if topic not in topics}
+        if missing and len(web.calls) < web.limit:
+            supplement, event_trace = evening_supplements(web, as_of, seen_urls, missing)
+            source_report["evening_supplements"] = {**event_trace, "trigger": "missing_candidate_section"}
             headlines = headlines + [c for c in supplement
                                      if not any(identities(c) & identities(row) for row in headlines)]
     raw_cards = cards
@@ -904,14 +919,6 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
         # thin RSS summary alone.
         fetch_targets.sort(key=lambda item: (len(item.get("evidence", "")) >= 900, item["lane"] != "policy"))
         source_report["deepseek_fetch"] = enrich_news(web, fetch_targets)
-    if edition == "evening" and isinstance(provider, Flash):
-        from experiments.v15.sources import SearchFetch, TOOL_PRICE
-        if isinstance(web, SearchFetch):
-            # Evening has no later tool phase. Return unissued allotment and confirmed 404s,
-            # while leaving uncertain charges and all model reservations untouched.
-            released = web.limit - len(web.calls) + sum(call["status"] == "HTTP_404" for call in web.calls)
-            provider.remaining += released * TOOL_PRICE
-            web.limit = len(web.calls)
     if v17 and edition is None and evaluation is None and candidates:
         lacking = [c for c in candidates if curation.field(c) != "possible" and
                    len(abstract_packet(c).get("r", "")) < 150]
@@ -1091,9 +1098,7 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
         "drafts": drafts,
         "gate": {key: value[1] for key, value in results.items()},
         "source_report": source_report,
-        "tool_calls": [{"tool": c.get("tool"), "status": c.get("status"),
-                        "observed_peak_micro_cny": c.get("observed_peak_micro_cny", 0),
-                        "max_micro_cny": c.get("max_micro_cny", 0)}
+        "tool_calls": [{"tool": c.get("tool"), "status": c.get("status")}
                        for c in (web.calls if web else [])],
         "raw_calls": [{"phase": c.get("phase"), "finish_reason": c.get("finish_reason", ""),
                        "raw_content": (c.get("raw_content") or "")[:4000],

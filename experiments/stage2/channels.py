@@ -203,6 +203,35 @@ def search_web(key, days, credit_limit, health, account):
     return results
 
 
+def bounded_search_web(key, days, request_limit, health, account):
+    """Production discovery with a hard request cap and no quota or cost accounting."""
+    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+    results = {}
+    for as_of in days:
+        for name, query, domains, language in WEB_TOPICS:
+            if health.status(name) or account["attempted"] >= request_limit:
+                continue
+            account["attempted"] += 1
+            try:
+                doc = api_json(TAVILY + "/search", headers, {
+                    "query": query, "search_depth": "basic", "auto_parameters": False,
+                    "max_results": 12, "include_domains": domains, "language": language,
+                    "start_date": str(as_of - timedelta(days=14)), "end_date": str(as_of),
+                    "include_answer": False, "include_raw_content": False,
+                })
+                rows = doc.get("results", [])
+                if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                    raise ValueError("Malformed Tavily results")
+                if name == "tavily-wechat":
+                    rows = [x for x in rows if urlsplit(x.get("url", "")).hostname == "mp.weixin.qq.com"]
+                health.record(name, bool(rows))
+                results.setdefault(str(as_of), {})[name] = rows
+            except (RuntimeError, KeyError, TypeError, ValueError, AttributeError) as exc:
+                health.record(name, False)
+                account.setdefault("failures", []).append(type(exc).__name__)
+    return results
+
+
 def hints(rows):
     by_id = set()
     dois = set()
@@ -326,11 +355,17 @@ def metadata(rows):
             if key not in {"evidence", "segments", "open_sections", "original_abstract"}}
 
 
-def collect(days, *, key=None, credit_limit=0, state=None, allow_possible=False,
+def collect(days, *, key=None, credit_limit=0, search_limit=0, state=None, allow_possible=False,
             crossref_search=False):
     health = SourceHealth(state, datetime.now(timezone.utc))
-    account = {"attempted": 0, "credits": 0, "unverified": 0}
-    web = search_web(key, days, credit_limit, health, account) if key and credit_limit else {}
+    account = {"attempted": 0}
+    if key and search_limit:
+        web = bounded_search_web(key, days, search_limit, health, account)
+    elif key and credit_limit:
+        account.update(credits=0, unverified=0)
+        web = search_web(key, days, credit_limit, health, account)
+    else:
+        web = {}
     stats, ranked = {}, {}
     probes = {name: probe(name, url, health) for name, url in ACCESS.items()}
     wechat = next((row.get("url") for groups in web.values()
