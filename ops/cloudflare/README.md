@@ -10,11 +10,11 @@ Cloudflare Workers Free 部署 `worker.mjs`。Wrangler 配置启用了日志和�
 
 API 每次请求最多 8 秒，临时网络错误或可重试 HTTP 错误最多请求 3 次。常规退避 5 秒、10 秒，尊重不超过 15 秒的 Retry-After。鉴权和参数错误直接结束。日志包含刊期、尝试次数及受理运行 ID；没有响应正文或凭证。
 
-## 待确认的生产切换
+## 正式生产
 
-1. 探针通过并获用户确认后，选在两期之间且无在途作业时合入通过 Ubuntu 门禁的候选版本。
-2. 在现有 Worker 设置变量 `PNI_DISPATCH_TARGET=production`，在 GitHub 仓库设置变量 `PNI_SCHEDULE_SOURCE=cloudflare`。后一开关启用显式刊期入口，并让原生 cron 的生产作业跳过；旧 cron 保留供回退。切换前核对生效配置，并预留 Cron 配置传播时间。
-3. 生产保持同一串行并发组、刊期占位和费用结算。进入程序后按原流程核验及推送。接受但投递状态未知时保留正式记录，不因调度重试重发。
+1. 合入通过 Ubuntu 门禁的候选版本；切换前确认没有在途作业。
+2. Worker 设置 `PNI_DISPATCH_TARGET=production`，GitHub 仓库设置 `PNI_SCHEDULE_SOURCE=cloudflare`。变更 Cron 后至少预留 15 分钟传播时间。
+3. 生产保持同一串行并发组和刊期占位。接受但投递状态未知时保留正式记录，不因调度重试重发。
 4. 连续验收七天 14 期。目标为计划后 10 分钟内进入生产，每期在完成后立即提交推送，核对微信实收和正式台账。零漏发、零重复、零跨日错发。
 
-回滚时先将 Worker 恢复到探针模式，再清除 GitHub 的 `PNI_SCHEDULE_SOURCE` 恢复原生生产调度。切换或回退前核对当期状态及在途任务，保留生产状态分支。恢复默认后，Cloudflare 生产请求会被拒绝，已通过台账占位的刊期继续防重。
+回滚时恢复上一已验证 Worker 版本及常规两条 Cron。GitHub 当前没有原生自动 schedule；不要仅清除 `PNI_SCHEDULE_SOURCE` 后误认为已有备用自动调度。切换或回退前核对当期状态及在途任务，保留生产状态分支；已占位刊期继续防重。
