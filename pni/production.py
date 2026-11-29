@@ -90,6 +90,12 @@ def claim(state, day, mode, run_id, edition=None, identity=None):
     d = state.data
     runs = d.setdefault("runs", {})
     key = identity or (f"{day}:{edition}" if edition else day)
+    existing = runs.get(key)
+    if (mode == "acceptance" and identity and existing
+            and existing.get("state") == "reserved" and not existing.get("lanes")):
+        existing.update(run_id=run_id, recovered_from=existing.get("run_id"), day=day)
+        state.save()
+        return existing
     if (key in runs or day in runs or (edition is None and any(f"{day}:{slot}" in runs for slot in EDITIONS))
             or (mode == "acceptance" and not identity and d.get("acceptance"))):
         return None
@@ -190,12 +196,12 @@ def add_history(state, records, day):
 
 def exclusion_history(data):
     """Confirmed deliveries plus a separate hold on submitted but unconfirmed articles."""
-    holds = [{"day": key[:10], "keys": keys}
+    holds = [{"day": ledger_day(key, run), "keys": keys}
              for key, run in data.get("runs", {}).items()
              for part in run.get("lanes", {}).values()
              if part.get("status") in {"accepted", "submission_unknown"}
              for keys in part.get("pending_keys", [])]
-    return [*data.get("history", []), *holds]
+    return [*data.get("history", []), *(hold for hold in holds if hold["day"])]
 
 
 def deliver(state, batch, day, briefs, records, alerts, transport):

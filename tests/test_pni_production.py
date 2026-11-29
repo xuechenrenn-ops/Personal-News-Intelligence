@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from pni.production import GitHubState, PushPlus, claim, daily_enabled, deliver, execute, trial_age
+from pni.production import GitHubState, PushPlus, claim, daily_enabled, deliver, execute, exclusion_history, trial_age
 
 
 class Ledger:
@@ -51,10 +51,28 @@ class ProductionTests(unittest.TestCase):
         ledger = Ledger()
         morning = "acceptance-20261129-morning-1400"
         evening = "acceptance-20261129-evening-1600"
-        self.assertIsNotNone(claim(ledger, "2026-11-29", "acceptance", "21", "morning", morning))
+        first = claim(ledger, "2026-11-29", "acceptance", "21", "morning", morning)
+        self.assertIsNotNone(first)
+        first["state"] = "prepared"
         self.assertIsNone(claim(ledger, "2026-11-29", "acceptance", "22", "morning", morning))
         self.assertIsNotNone(claim(ledger, "2026-11-29", "acceptance", "23", "evening", evening))
         self.assertIsNotNone(claim(ledger, "2026-11-29", "daily", "24", "morning"))
+
+    def test_unstarted_acceptance_can_be_recovered_without_duplicate_send(self):
+        ledger = Ledger()
+        identity = "acceptance-20261129-evening-1130"
+        first = claim(ledger, "2026-11-29", "acceptance", "31", "evening", identity)
+        recovered = claim(ledger, "2026-11-29", "acceptance", "32", "evening", identity)
+        self.assertIs(first, recovered)
+        self.assertEqual(recovered["recovered_from"], "31")
+        recovered["state"] = "prepared"
+        self.assertIsNone(claim(ledger, "2026-11-29", "acceptance", "33", "evening", identity))
+
+    def test_acceptance_pending_history_uses_real_beijing_day(self):
+        data = {"runs": {"acceptance-20261129-morning-1045": {
+            "lanes": {"part-1": {"status": "accepted", "pending_keys": [["pmid:1"]]}}
+        }}}
+        self.assertEqual(exclusion_history(data), [{"day": "2026-11-29", "keys": ["pmid:1"]}])
 
     def test_acceptance_does_not_retry_and_preserves_unknown(self):
         ledger = Ledger()
