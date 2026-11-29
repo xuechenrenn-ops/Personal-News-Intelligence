@@ -23,7 +23,8 @@ class V15Tests(unittest.TestCase):
         self.assertEqual(academic(tools, "2026-11-26", lambda lead: None)[0], [])
         self.assertEqual(tools.fetch("https://www.bbc.co.uk/news/article", NEWS), "")
         self.assertEqual(tools.search("next"), [])
-        self.assertEqual([c["status"] for c in tools.calls], ["billable", "HTTP_403"])
+        self.assertEqual([c["status"] for c in tools.calls], ["ok", "HTTP_403"])
+        self.assertTrue(all(not any("cny" in key or "cost" in key for key in call) for call in tools.calls))
 
     def test_fetch_excludes_other_domains_and_sections_without_body(self):
         self.assertFalse(on_site("https://bbc.co.uk.example.org/news", NEWS))
