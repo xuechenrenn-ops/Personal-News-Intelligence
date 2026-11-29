@@ -672,6 +672,15 @@ def evening_refill_candidates(headlines, selected_ids, results):
             and needed[news_topic(card)] > 0]
 
 
+def evening_policy_refill_candidates(headlines, results):
+    """Return one untried official-policy backup when all attempted summaries failed."""
+    attempted = {card["id"] for card in headlines if card["lane"] == "policy" and card["id"] in results}
+    if any(results[key][0].get("summary") for key in attempted):
+        return []
+    remaining = [card for card in headlines if card["lane"] == "policy" and card["id"] not in attempted]
+    return sorted(remaining, key=lambda card: card["date"], reverse=True)[:1]
+
+
 def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, results, audit,
                world_ids, old, live, edition=None):
     """One bounded second pass. Preserve already verified items if it fails."""
@@ -679,13 +688,14 @@ def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, re
     passed = [card for card in candidates if results.get(card["id"], ({}, {}))[0].get("result")]
     missing = curation.missing_slots(passed) if edition != "evening" else set()
     remaining_world = evening_refill_candidates(headlines, world_ids, results) if edition == "evening" else []
+    remaining_policy = evening_policy_refill_candidates(headlines, results) if edition == "evening" else []
     need_world = not any(results.get(key, ({}, {}))[0].get("summary") for key in world_ids)
     if edition != "evening":
         attempted_world = {key for batch in audit["rank_batches"] for key in batch["world"]}
         remaining_world = [card for card in headlines if card["lane"] == "world" and card["id"] not in attempted_world]
         remaining_world = remaining_world if need_world else []
     audit["missing_after_first_draft"] = sorted(missing)
-    if not missing and not remaining_world:
+    if not missing and not remaining_world and not remaining_policy:
         return [], [], {}, {}, []
     if getattr(provider, "cost_guard", False):
         # Use the observed peak token cost, not the conservative reservation ledger.
@@ -711,7 +721,8 @@ def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, re
                                  for card in widened})
     pending = [card for card in backups if card["id"] not in scores
                and curation.SLOT.get(curation.field(card)) in uncovered]
-    if hasattr(provider, "max_requests") and provider.max_requests - len(provider.calls) < 2 + bool(pending or remaining_world):
+    if (hasattr(provider, "max_requests")
+            and provider.max_requests - len(provider.calls) < 2 + bool(pending or remaining_world or remaining_policy)):
         audit["reserve"] = "insufficient_model_requests"
         return [], [], {}, {}, []
     _, extra_scores, extra_world = ranked_candidates(
@@ -719,8 +730,9 @@ def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, re
     scores.update(extra_scores)
     alternates = curation.candidates(eligible_papers(backups, scores), scores, as_of, limit=len(missing)) if missing else []
     world_rows = [{"id": key, "lane": "world"} for key in extra_world]
+    policy_rows = [{"id": card["id"], "lane": "policy"} for card in remaining_policy]
     lookup = {card["id"]: card for card in headlines}
-    top = [*alternates, *(lookup[key] for key in extra_world)]
+    top = [*alternates, *remaining_policy, *(lookup[key] for key in extra_world)]
     if not top:
         audit["reserve"] = "no_qualified_candidates"
         return [], [], {}, {}, []
@@ -729,7 +741,7 @@ def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, re
         audit["reserve_open_full_text"] = curation.enrich_open_results(lacking[:1])
     copies, drafts, errors = write_verified(provider, top, v17=True, reserve=True, edition=edition)
     audit["reserve"] = "drafted"
-    return alternates, world_rows, copies, drafts, errors
+    return alternates, [*policy_rows, *world_rows], copies, drafts, errors
 
 
 def trace_candidates(trace, candidates, news, professional, world_ids, scores, drafts, results, top):
@@ -935,7 +947,7 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
             trace, world_ids, old, evaluation is None, edition)
         candidates += extra
         news += extra_news
-        world_ids += [row["id"] for row in extra_news]
+        world_ids += [row["id"] for row in extra_news if row["lane"] == "world"]
         table.update({row["id"]: row for row in cards})
         results.update(extra_results)
         drafts.update(extra_drafts)

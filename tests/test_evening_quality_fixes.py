@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from experiments.v14.pipeline import evening_refill_candidates, is_input_echo
+from experiments.v14.pipeline import evening_policy_refill_candidates, evening_refill_candidates, is_input_echo
 from experiments.v15.sources import SearchFetch, evening_supplements
 
 DRAFTS = json.loads(Path(__file__).with_name("fixtures").joinpath(
@@ -180,6 +180,18 @@ class EveningGapRecovery(TestCase):
         self.assertEqual(cards[0]["lane"], "policy")
         self.assertTrue(cards[0]["official"])
         self.assertEqual(trace["added"], 1)
+
+    def test_failed_policy_uses_one_untried_recent_backup(self):
+        cards = [
+            {"id": "failed", "lane": "policy", "date": "2026-11-29"},
+            {"id": "older", "lane": "policy", "date": "2026-11-27"},
+            {"id": "newer", "lane": "policy", "date": "2026-11-28"},
+        ]
+        self.assertEqual(
+            [row["id"] for row in evening_policy_refill_candidates(cards, {"failed": ({}, {})})],
+            ["newer"],
+        )
+        self.assertEqual(evening_policy_refill_candidates(cards, {"failed": ({"summary": "已核验"}, {})}), [])
 
 
 class ChannelContributionAudit(TestCase):
