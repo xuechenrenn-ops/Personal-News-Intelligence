@@ -28,10 +28,12 @@ class ProductionTests(unittest.TestCase):
         state.headers = {}
         state.data = {"runs": {f"2026-11-{day}:{edition}": {"run_id": str(day * 10 + index)}
                                for day in (19, 20, 21) for index, edition in enumerate(("morning", "evening"))}}
+        state.data["runs"]["acceptance-20261119-morning-1045"] = {"run_id": "999"}
         state.transport = Mock()
         state.transport.delete.return_value.status_code = 204
         GitHubState.purge_logs(state, "2026-11-27")
-        self.assertEqual(state.transport.delete.call_count, 4)
+        self.assertEqual(state.transport.delete.call_count, 5)
+        self.assertTrue(state.data["runs"]["acceptance-20261119-morning-1045"]["logs_expired"])
         self.assertTrue(state.data["runs"]["2026-11-20:morning"]["logs_expired"])
         self.assertNotIn("logs_expired", state.data["runs"]["2026-11-21:evening"])
         state.save.assert_called_once()

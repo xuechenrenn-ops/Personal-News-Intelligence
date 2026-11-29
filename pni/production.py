@@ -30,6 +30,16 @@ SHORTCODE = re.compile(r"[A-Za-z0-9_-]{8,100}")
 SCHEDULE_WINDOW = timedelta(hours=2)
 
 
+def ledger_day(key, record):
+    value = record.get("day")
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return value
+    if re.match(r"\d{4}-\d{2}-\d{2}", key):
+        return key[:10]
+    match = re.match(r"acceptance-(\d{4})(\d{2})(\d{2})-", key)
+    return "-".join(match.groups()) if match else ""
+
+
 class GitHubState:
     def __init__(self, repo, token, transport=requests):
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
@@ -60,9 +70,9 @@ class GitHubState:
 
     def purge_logs(self, day):
         cutoff = (datetime.fromisoformat(day).date() - timedelta(days=7)).isoformat()
-        for run_day, record in self.data.get("runs", {}).items():
+        for key, record in self.data.get("runs", {}).items():
             run_id = str(record.get("run_id", ""))
-            if run_day[:10] > cutoff or record.get("logs_expired") is True or not re.fullmatch(r"\d+", run_id):
+            if ledger_day(key, record) > cutoff or record.get("logs_expired") is True or not re.fullmatch(r"\d+", run_id):
                 continue
             try:
                 response = self.transport.delete(f"{self.base}/actions/runs/{run_id}/logs",
@@ -70,9 +80,9 @@ class GitHubState:
                 if response.status_code in {204, 404, 410}:
                     record["logs_expired"] = True
                 else:
-                    print(f"Production log expiry unavailable for {run_day}: HTTP {response.status_code}")
+                    print(f"Production log expiry unavailable for {key}: HTTP {response.status_code}")
             except requests.RequestException:
-                print(f"Production log expiry unavailable for {run_day}")
+                print(f"Production log expiry unavailable for {key}")
         self.save()
 
 
@@ -85,7 +95,7 @@ def claim(state, day, mode, run_id, edition=None, identity=None):
         return None
     # V1.8 removes the obsolete production cost ledger and all related gates.
     d.pop("budgets", None)
-    batch = {"run_id": run_id, "mode": mode, "state": "reserved", "lanes": {}}
+    batch = {"run_id": run_id, "mode": mode, "state": "reserved", "lanes": {}, "day": day}
     if edition:
         batch["edition"] = edition
     runs[key] = batch
@@ -94,7 +104,7 @@ def claim(state, day, mode, run_id, edition=None, identity=None):
         if not identity:
             d["acceptance"] = {"day": day, "run_id": run_id}
     cutoff = (datetime.fromisoformat(day).date() - timedelta(days=30)).isoformat()
-    d["runs"] = {key: entry for key, entry in runs.items() if key[:10] >= cutoff}
+    d["runs"] = {key: entry for key, entry in runs.items() if ledger_day(key, entry) >= cutoff}
     d["history"] = [row for row in d.get("history", []) if row["day"] >= cutoff]
     state.save()
     return batch
