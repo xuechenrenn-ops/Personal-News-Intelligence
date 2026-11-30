@@ -189,7 +189,7 @@ class EditionTests(TestCase):
         self.assertIn("实际活检或漏诊", markup)
         self.assertIn("干预共6次", markup)
         self.assertIn("等量额外接触", markup)
-        for field in ("研究目的", "研究方法与结果", "结论"):
+        for field in ("研究目的", "研究方法与结果", "作者结论", "证据局限"):
             self.assertEqual(markup.count(f">{field}</b>"), 3)
         self.assertNotIn("结论与评价", markup)
         self.assertNotIn("作者结论：", markup)

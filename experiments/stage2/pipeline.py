@@ -194,11 +194,13 @@ def render(selected, cards, as_of):
                 lines.extend([f"**研究方法与结果**　{first}", *paragraphs])
                 conclusion = item.get("conclusion", "").strip()
                 evaluation = item.get("evaluation", "").strip()
-                if conclusion and evaluation:
-                    joiner = "" if conclusion[-1] in "。！？；" else " "
-                    lines.append(f"**结论**　{conclusion}{joiner}{evaluation}")
-                else:
-                    lines.append(f"**结论**　{conclusion or evaluation or missing}")
+                if conclusion:
+                    lines.append(f"**作者结论**　{conclusion}")
+                if evaluation:
+                    lines.append(f"**证据局限**　{evaluation}")
+                for field, label in (("clinical", "临床意义（分析）"), ("insight", "科研启发（待验证）")):
+                    if item.get(field):
+                        lines.append(f"**{label}**　{item[field]}")
             for field, label in (() if item.get("research_edition") else FIELD_LABELS.items()):
                 if item.get("topic") == "guideline":
                     label = {"design": "适用人群与制定依据", "result": "核心推荐"}.get(field, label)
