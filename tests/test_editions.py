@@ -1,6 +1,7 @@
 """Offline contract for two shared-pipeline editions and their final payloads."""
 from datetime import date, datetime
 from html import escape
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -244,6 +245,38 @@ class EditionTests(TestCase):
         markup = edition_messages(briefs, DAY, "morning", result)[0][0].html
         self.assertIn(">结论：</b>" + SAMPLE[MED["id"]]["conclusion"], markup)
         self.assertNotIn("作者认为", markup)
+
+    def test_morning_result_rejects_conclusion_summary_and_duplicate_observation(self):
+        observation = "术后功能评分在两组之间未见统计学差异。"
+        draft = {"result": observation, "conclusion": "现有证据尚不能支持常规应用。",
+                 "refs": {"result": ["u"], "conclusion": ["u"]}}
+        evidence = {"u": "Postoperative function did not differ between groups. Evidence does not support routine use."}
+        for result, passes in ((observation, True), (observation * 2, False),
+                               (observation + "结论认为，尚不能支持常规应用。", False)):
+            kept, _ = formatted_copy(ORTHO, {**draft, "result": result}, set(draft), evidence, morning=True)
+            self.assertEqual("result" in kept, passes)
+            self.assertIn("conclusion", kept)
+
+    def test_morning_html_entities_display_as_text_not_literal_codes(self):
+        sample = SAMPLE[MED["id"]]
+        editor = ScriptedEditor(SAMPLE | {MED["id"]: sample | {
+            "result": sample["result"].replace("P<0.05", "P&lt;0.05")}})
+        result, briefs = replay(self.root, "morning", editor=editor)
+        markup = edition_messages(briefs, DAY, "morning", result)[0][0].html
+
+        class VisibleText(HTMLParser):
+            data = []
+
+            def handle_data(self, data):
+                self.data.append(data)
+
+        visible = VisibleText()
+        visible.feed(markup)
+        text = "".join(visible.data)
+        self.assertIn("均P＜0.05", text)
+        self.assertIn("Orthopaedics & Traumatology", text)
+        self.assertNotIn("&lt;", text)
+        self.assertNotIn("&amp;", text)
 
     def test_morning_numeric_gate_translates_sign_and_percent_not_new_values(self):
         draft = {"result": "效应量为-0.12，再撕裂率由18%降至8%，共22项研究。", "refs": {"result": ["u"]}}

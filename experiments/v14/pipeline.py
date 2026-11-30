@@ -105,7 +105,7 @@ def repair_results(provider, packet, proposals, verification, *, morning=False):
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row["id"] not in eligible:
             continue
         identifier = row["id"]
-        value = row.get("result")
+        value = morning_copy.plain_copy(row.get("result")) if morning else row.get("result")
         if not isinstance(value, str) or not re.search("[\u4e00-\u9fff]", value):
             continue
         source = eligible[identifier]
@@ -364,6 +364,8 @@ def usable_field(field, value, refs, evidence, *, morning=False, lane="medical",
         if morning:
             return morning_copy.numbers(value) <= morning_copy.numbers(source)
     if morning and field in morning_copy.FIELDS:
+        if field == "result" and not morning_copy.observation_only(value):
+            return False
         if re.search(r"(?m)^[ \t]*(?:#{1,6}\s|\*\*|[-*]\s|\d+[.)]\s)", value):
             return False
         return bool(re.search("[\u4e00-\u9fff]", value)) and verify_fact(
@@ -540,6 +542,10 @@ def write_verified(provider, cards, *, supplementary=None, targeted_repair=False
             failures.append({"type": "generation_echo_retry",
                              "reason": str(error)[:90]})
     proposals = {row["id"]: row for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)}
+    if morning:
+        proposals = {key: {**row, **{field: morning_copy.plain_copy(row[field]) for field in morning_copy.FIELDS
+                                    if field in row}}
+                     for key, row in proposals.items()}
     deep = next((row for row in packet if row["type"] == "medical" and row["id"] in proposals
                  and {"m", "r"} <= row["evidence"].keys()), None)
     verification = [{"record": row, "proposed": proposals[row["id"]]} for row in packet if row["id"] in proposals]
