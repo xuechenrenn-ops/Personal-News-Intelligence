@@ -1,5 +1,6 @@
 """Offline contract for two shared-pipeline editions and their final payloads."""
 from datetime import date, datetime
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from experiments.discover import CST, TECH_SOURCE, medical_card
 from experiments.run import Flash
-from experiments.v14.pipeline import copy_packet, prepare_preview, write_verified
+from experiments.v14.pipeline import copy_packet, formatted_copy, prepare_preview, write_verified
 from news_push import _pubmed_records, fetch_official_page_candidates
 from pni.editions import EDITIONS
 from pni.presentation import document, measure, plan_edition
@@ -186,37 +187,37 @@ class EditionTests(TestCase):
         self.assertIn("5,404张", markup)
         self.assertIn("准确率为0.888，AUC为0.974", markup)
         self.assertIn("纳入12名医生和200张图像", markup)
-        self.assertIn("实际活检或漏诊", markup)
+        self.assertNotIn("实际活检或漏诊", markup)
         self.assertIn("干预共6次", markup)
-        self.assertIn("等量额外接触", markup)
-        for field in ("研究目的", "研究方法与结果", "结论"):
+        self.assertNotIn("等量额外接触", markup)
+        for field in ("研究目的", "研究方法与结果", "作者结论"):
             self.assertEqual(markup.count(f">{field}</b>"), 3)
         self.assertNotIn("结论与评价", markup)
         self.assertNotIn("作者结论：", markup)
         self.assertNotIn("编辑评价：", markup)
         for lead in (SAMPLE[ORTHO["id"]]["lead"], SAMPLE[MED["id"]]["lead"], SAMPLE[RCT["id"]]["lead"]):
             self.assertIn(lead, markup)
-        body = markup[markup.index(SAMPLE[MED["id"]]["title"]):]
+        for card in (ORTHO, MED, RCT):
+            self.assertIn(f">{escape(card['title'])}</h2>", markup)
+        self.assertNotIn(SAMPLE[MED["id"]]["title"], markup)
+        body = markup[markup.index(escape(MED["title"])):]
         self.assertLess(body.index("外部队列的准确率"), body.index("录制录像"))
         self.assertLess(body.index("录制录像"), body.index("前瞻性随机交叉阅片"))
         self.assertNotIn(">分阶段结果及解读</b>", markup)
         self.assertNotIn("未能从摘要核实", markup)
         self.assertNotIn("国内医疗民生", markup)
 
-    def test_morning_fewshot_prompt_and_full_abstract_keep_fine_tuning_result(self):
+    def test_morning_story_prompt_and_full_abstract_keep_fine_tuning_result(self):
         editor = Mock(side_effect=ScriptedEditor(SAMPLE))
         result, briefs = replay(self.root, "morning", editor=editor)
         calls = {call.args[0]: call for call in editor.call_args_list}
         generate_prompt = calls["v14-generate"].args[1]
         verify_prompt = calls["v14-verify"].args[1]
-        self.assertIn("表达范例", generate_prompt)
-        self.assertIn("禁止复用", generate_prompt)
-        self.assertIn("0.95", generate_prompt)
-        self.assertIn("核心研究问题＋主要发现", generate_prompt)
-        for lead in (SAMPLE[ORTHO["id"]]["lead"], SAMPLE[MED["id"]]["lead"], SAMPLE[RCT["id"]]["lead"]):
-            self.assertIn(lead, generate_prompt)
-        self.assertNotIn("表达范例", verify_prompt)
-        self.assertIn("唯一可用证据是 evidence.u 的完整摘要", verify_prompt)
+        self.assertIn("按研究故事组织", generate_prompt)
+        self.assertIn("标题、刊名、地域及引用已由程序处理", generate_prompt)
+        self.assertIn("不补写评价", generate_prompt)
+        self.assertIn("evidence.u 的完整摘要", verify_prompt)
+        self.assertNotIn("v14-localized-titles", calls)
         packet = calls["v14-generate"].args[2]
         ortho = next(row for row in packet if row["id"] == ORTHO["id"])
         self.assertEqual(ortho["evidence"], {"u": ABSTRACT_ORTHO["original_abstract"]})
@@ -228,6 +229,15 @@ class EditionTests(TestCase):
         self.assertIn("0.93–0.96", markup)
         self.assertIn("微调", markup)
         self.assertEqual(result["gate"][ORTHO["id"]]["result"], "accepted")
+
+    def test_morning_numeric_gate_translates_sign_and_percent_not_new_values(self):
+        draft = {"result": "效应量为-0.12，再撕裂率由18%降至8%，共22项研究。", "refs": {"result": ["u"]}}
+        evidence = {"u": "The SMD was - 0.12, with retear rates of 18%-8%, across twenty-two studies."}
+        kept, _ = formatted_copy(ORTHO, draft, {"result"}, evidence, morning=True)
+        self.assertIn("result", kept)
+        for wrong in (draft["result"].replace("-0.12", "0.12"), draft["result"].replace("22", "23")):
+            kept, _ = formatted_copy(ORTHO, draft | {"result": wrong}, {"result"}, evidence, morning=True)
+            self.assertNotIn("result", kept)
 
     def test_wrong_stage_number_is_rejected_even_if_mock_verifier_accepts(self):
         copy = SAMPLE[MED["id"]]

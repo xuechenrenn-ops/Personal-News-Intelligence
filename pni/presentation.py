@@ -120,11 +120,16 @@ def readable_lead(value):
             and len(re.findall(r"。", value)) <= 1)
 
 
-def focus(article):
+def focus(article, *, morning=False):
     fields = {match[1]: match[2] for row in article.text if (match := FIELD.match(row))}
     lead = fields.get("导读", "")
     if readable_lead(lead):
         return lead
+    if morning and article.lane == "professional":
+        conclusion = re.split(r"(?<=。)", fields.get("作者结论", ""), maxsplit=1)[0]
+        if readable_lead(conclusion):
+            return conclusion
+        return "本篇导读未能核实，请阅正文。"
     title = article.title.rstrip("。！？?!")
     for key in ("研究方法与结果", "原文主要结果", "核心推荐", "发生了什么"):
         value = fields.get(key, "")
@@ -134,11 +139,12 @@ def focus(article):
     return title + "。"
 
 
-def render_article(article):
+def render_article(article, *, morning=False):
+    title = escape(article.title) if morning and article.lane == "professional" else inline(article.title)
     content = [
         f'<div style="border-top:1px solid #dbe4ee;padding:18px 0 4px">'
         f'<p style="font-size:12px;color:#365c82;font-weight:bold;margin:0 0 5px">{article.number:02d} / {escape(article.section)}</p>'
-        f'<h2 style="font-size:19px;color:#142f50;line-height:1.4;margin:0 0 9px">{inline(article.title)}</h2>'
+        f'<h2 style="font-size:19px;color:#142f50;line-height:1.4;margin:0 0 9px">{title}</h2>'
     ]
     for row in article.text:
         if row.startswith("原始题名"):
@@ -163,7 +169,7 @@ def render_article(article):
     return "".join(content) + "</div>"
 
 
-def render(articles, day, *, context=""):
+def render(articles, day, *, context="", morning=False):
     weekday = WEEKDAYS[day.weekday()]
     heading = (
         '<div style="max-width:640px;margin:auto;padding:12px 14px;background-color:#fff;color:#243449;color-scheme:only light;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif;font-size:16px;line-height:1.65;overflow-wrap:anywhere">'
@@ -176,10 +182,10 @@ def render(articles, day, *, context=""):
         '<h2 style="font-size:16px;color:#173a61;margin:0 0 8px">30秒今日导读</h2>'
     )
     for article in articles:
-        heading += f'<p style="margin:6px 0"><b style="color:#254975">{article.number:02d} {escape(article.section)}</b>　{inline(focus(article))}</p>'
+        heading += f'<p style="margin:6px 0"><b style="color:#254975">{article.number:02d} {escape(article.section)}</b>　{inline(focus(article, morning=morning))}</p>'
     if not articles:
         heading += "<p>暂无达到来源和质量条件的资讯。</p>"
-    return heading + "</div>" + "".join(render_article(x) for x in articles) + "</div>"
+    return heading + "</div>" + "".join(render_article(x, morning=morning) for x in articles) + "</div>"
 
 
 def measure(markup):
@@ -243,7 +249,7 @@ def plan_edition(professional, extended, day, edition, *, priorities=None, limit
     removed = []
     while articles:
         numbered = tuple(replace(article, number=i) for i, article in enumerate(articles, 1))
-        markup = render(numbered, day, context=" · " + name)
+        markup = render(numbered, day, context=" · " + name, morning=edition == "morning")
         lengths = measure(markup)
         if max(lengths["utf8_bytes"], lengths["utf16_units"]) <= limit:
             return [Message(f"{name}｜{day.isoformat()}", markup, numbered)], removed
