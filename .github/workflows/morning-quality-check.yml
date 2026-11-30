@@ -1,0 +1,88 @@
+name: Morning quality comparison
+on:
+  push:
+    branches: [release/pni-morning-quality]
+    paths: ['.github/workflows/morning-quality-check.yml', 'experiments/morning_review.py', 'experiments/morning-special-send.json']
+concurrency:
+  group: pni-morning-special
+  cancel-in-progress: false
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    strategy:
+      matrix:
+        version: [after, before]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.version == 'before'
+        with:
+          ref: e798982fea204b75422ae204fcf08b14f4f88920
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: pni-daily-briefs
+          run-id: 46318195660
+          github-token: ${{ github.token }}
+          path: snapshot
+      - env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          if [ -f experiments/morning-special-send.json ]; then exit 0; fi
+          if [ "$VERSION" = before ]; then
+            cp experiments/morning_review.py baseline/experiments/morning_review.py
+            cd baseline
+          fi
+          python -m experiments.morning_review replay "$GITHUB_WORKSPACE/snapshot/run-summary.json" "$RUNNER_TEMP/quality"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-${{ matrix.version }}
+          path: ${{ runner.temp }}/quality/
+          retention-days: 7
+  send:
+    if: contains(github.event.head_commit.message, '[morning-special-send]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: approval
+        run: jq -r '"run_id=\(.run_id)"' experiments/morning-special-send.json >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: quality-after
+          run-id: ${{ steps.approval.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: reviewed
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          PUSHPLUS_ACCESS_KEY: ${{ secrets.PUSHPLUS_ACCESS_KEY }}
+          PUSHPLUS_SECRET_KEY: ${{ secrets.PUSHPLUS_SECRET_KEY }}
+        run: python -m experiments.morning_review send reviewed "$RUNNER_TEMP/delivery" --approval experiments/morning-special-send.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: morning-special-delivery
+          path: ${{ runner.temp }}/delivery/
