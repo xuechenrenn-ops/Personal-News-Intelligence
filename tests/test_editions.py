@@ -238,6 +238,10 @@ class EditionTests(TestCase):
         for wrong in (draft["result"].replace("-0.12", "0.12"), draft["result"].replace("22", "23")):
             kept, _ = formatted_copy(ORTHO, draft | {"result": wrong}, {"result"}, evidence, morning=True)
             self.assertNotIn("result", kept)
+        for years, passes in (("2011至2022年", True), ("2011至2023年", False)):
+            copy = draft | {"result": f"研究在{years}间开展。"}
+            kept, _ = formatted_copy(ORTHO, copy, {"result"}, {"u": "A cohort study (2011-22)."}, morning=True)
+            self.assertEqual("result" in kept, passes)
 
     def test_wrong_stage_number_is_rejected_even_if_mock_verifier_accepts(self):
         copy = SAMPLE[MED["id"]]
