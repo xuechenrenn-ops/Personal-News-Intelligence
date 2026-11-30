@@ -126,7 +126,7 @@ def focus(article, *, morning=False):
     if readable_lead(lead):
         return lead
     if morning and article.lane == "professional":
-        conclusion = re.split(r"(?<=。)", fields.get("作者结论", ""), maxsplit=1)[0]
+        conclusion = re.split(r"(?<=。)", fields.get("结论：", ""), maxsplit=1)[0]
         if readable_lead(conclusion):
             return conclusion
         return "本篇导读未能核实，请阅正文。"
@@ -161,7 +161,8 @@ def render_article(article, *, morning=False):
             label = {"原文主要结果": "关键结果", "临床意义（分析）": "临床意义",
                      "科研启发（待验证）": "科研启发 · 待验证"}.get(name, name)
             background = ' style="background:#edf4fb;color:#243449;border-left:3px solid #587ea7;padding:8px 10px"' if name in {"原文主要结果", "核心推荐"} else ""
-            content.append(f'<p{background}><b style="color:#234368">{escape(label)}</b>　{inline(value)}</p>')
+            separator = "" if morning and article.lane == "professional" and name == "结论：" else "　"
+            content.append(f'<p{background}><b style="color:#234368">{escape(label)}</b>{separator}{inline(value)}</p>')
         elif row.startswith("[") or " ｜ " in row or row.startswith("证据范围"):
             content.append(f'<p style="font-size:13px;color:#526478">{inline(row)}</p>')
         else:

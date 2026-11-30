@@ -182,7 +182,7 @@ def render(selected, cards, as_of):
         if item["lane"] == "medical":
             original = clean_text(src["title"])
             age = (date.fromisoformat(as_of) - date.fromisoformat(src["date"])).days
-            if age > 7:
+            if age > 7 and not research:
                 lines[1] += " ｜ 近期研究解读"
             if item.get("localized_title") and not research:
                 lines.append(f"原始题名　{original}")
@@ -193,7 +193,9 @@ def render(selected, cards, as_of):
                 lines.append(f"**研究目的**　{item.get('question', missing)}")
                 first, *paragraphs = item["result"].splitlines()
                 lines.extend([f"**研究方法与结果**　{first}", *paragraphs])
-                lines.append(f"**作者结论**　{item.get('conclusion', missing)}")
+                from pni.morning_copy import direct_conclusion
+                conclusion = direct_conclusion(item.get("conclusion", ""))
+                lines.append(f"**结论：**{conclusion or missing}")
             for field, label in (() if item.get("research_edition") else FIELD_LABELS.items()):
                 if item.get("topic") == "guideline":
                     label = {"design": "适用人群与制定依据", "result": "核心推荐"}.get(field, label)

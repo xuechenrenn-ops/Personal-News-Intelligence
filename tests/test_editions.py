@@ -14,6 +14,7 @@ from experiments.run import Flash
 from experiments.v14.pipeline import copy_packet, formatted_copy, prepare_preview, write_verified
 from news_push import _pubmed_records, fetch_official_page_candidates
 from pni.editions import EDITIONS
+from pni.morning_copy import direct_conclusion
 from pni.presentation import document, measure, plan_edition
 from pni.production import FILES, claim, deliver_html, edition_messages, exclusion_history, main
 from tests.test_brief_offline import COPY, DAY, LOW, MED, ORTHO, POLICY, RCT, SPACE, ScriptedEditor, event, news
@@ -190,8 +191,9 @@ class EditionTests(TestCase):
         self.assertNotIn("实际活检或漏诊", markup)
         self.assertIn("干预共6次", markup)
         self.assertNotIn("等量额外接触", markup)
-        for field in ("研究目的", "研究方法与结果", "作者结论"):
+        for field in ("研究目的", "研究方法与结果", "结论："):
             self.assertEqual(markup.count(f">{field}</b>"), 3)
+        self.assertNotIn("近期研究解读", markup)
         self.assertNotIn("结论与评价", markup)
         self.assertNotIn("作者结论：", markup)
         self.assertNotIn("编辑评价：", markup)
@@ -217,6 +219,7 @@ class EditionTests(TestCase):
         self.assertIn("标题、刊名、地域及引用已由程序处理", generate_prompt)
         self.assertIn("不补写评价", generate_prompt)
         self.assertIn("evidence.u 的完整摘要", verify_prompt)
+        self.assertIn("比对导读与正文", verify_prompt)
         self.assertNotIn("v14-localized-titles", calls)
         packet = calls["v14-generate"].args[2]
         ortho = next(row for row in packet if row["id"] == ORTHO["id"])
@@ -229,6 +232,18 @@ class EditionTests(TestCase):
         self.assertIn("0.93–0.96", markup)
         self.assertIn("微调", markup)
         self.assertEqual(result["gate"][ORTHO["id"]]["result"], "accepted")
+
+    def test_morning_direct_conclusion_removes_attribution_not_hedging(self):
+        conclusion = "该方法可能改善判别表现，仍需验证。"
+        for prefix in ("作者认为，", "研究者认为", "作者指出：", "研究团队表示，"):
+            self.assertEqual(direct_conclusion(prefix + conclusion), conclusion)
+        self.assertEqual(direct_conclusion("作者提出一种新检测方法。"), "作者提出一种新检测方法。")
+        samples = SAMPLE | {MED["id"]: SAMPLE[MED["id"]] | {
+            "conclusion": "作者认为，" + SAMPLE[MED["id"]]["conclusion"]}}
+        result, briefs = replay(self.root, "morning", editor=ScriptedEditor(samples))
+        markup = edition_messages(briefs, DAY, "morning", result)[0][0].html
+        self.assertIn(">结论：</b>" + SAMPLE[MED["id"]]["conclusion"], markup)
+        self.assertNotIn("作者认为", markup)
 
     def test_morning_numeric_gate_translates_sign_and_percent_not_new_values(self):
         draft = {"result": "效应量为-0.12，再撕裂率由18%降至8%，共22项研究。", "refs": {"result": ["u"]}}

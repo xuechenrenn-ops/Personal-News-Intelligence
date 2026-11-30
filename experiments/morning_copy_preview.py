@@ -14,7 +14,7 @@ from pni.presentation import document, measure, plan_edition
 from pni.production import V17_MODEL_REQUESTS
 
 
-PMIDS = ("43103525", "43037483", "43104005", "43104609")
+PMIDS = ("43099233", "43084020", "43083744", "43104686")
 
 
 def main(snapshot, output):

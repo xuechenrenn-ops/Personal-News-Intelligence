@@ -27,7 +27,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: pni-daily-briefs
-          run-id: 46318195660
+          run-id: 46202845255
           github-token: ${{ github.token }}
           path: snapshot
       - env:
