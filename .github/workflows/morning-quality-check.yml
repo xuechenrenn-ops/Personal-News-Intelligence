@@ -11,6 +11,7 @@ permissions:
   contents: read
 jobs:
   replay:
+    if: "!contains(github.event.head_commit.message, '[morning-special-send]')"
     runs-on: ubuntu-latest
     timeout-minutes: 9
     strategy:
@@ -40,7 +41,6 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           VERSION: ${{ matrix.version }}
         run: |
-          if [ -f experiments/morning-special-send.json ]; then exit 0; fi
           if [ "$VERSION" = before ]; then
             cp experiments/morning_review.py baseline/experiments/morning_review.py
             cd baseline

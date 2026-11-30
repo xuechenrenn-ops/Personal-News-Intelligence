@@ -43,11 +43,31 @@ def replay(snapshot, output):
 
 def send(artifact, approval, output):
     expected = json.loads(approval.read_text(encoding="utf-8"))
-    manifest = json.loads((artifact / "manifest.json").read_text(encoding="utf-8"))
-    html = (artifact / "morning.html").read_bytes()
-    if (manifest["sha256"] != expected["sha256"] or sha256(html).hexdigest() != expected["sha256"]
-            or manifest["articles"] < 1 or not manifest["title"].startswith("晨间科研情报｜")):
+    html, manifest = reviewed(artifact, expected)
+    if manifest["sha256"] != expected["sha256"]:
         raise RuntimeError("Reviewed single morning payload does not match")
+    _deliver(html, manifest, output)
+
+
+def reviewed(artifact, expected):
+    manifest = json.loads((artifact / "manifest.json").read_text(encoding="utf-8"))
+    if (manifest["sha256"] != expected["source_sha256"] or
+            sha256((artifact / "morning.html").read_bytes()).hexdigest() != expected["source_sha256"]):
+        raise RuntimeError("Review source does not match")
+    briefs = {kind: (artifact / "news-preview" / name).read_text(encoding="utf-8") for kind, name in FILES.items()}
+    for old, new in expected["edits"]:
+        if briefs["professional"].count(old) != 1:
+            raise RuntimeError("Reviewed text does not uniquely match source")
+        briefs["professional"] = briefs["professional"].replace(old, new, 1)
+    audit = json.loads((artifact / "audit.json").read_text(encoding="utf-8"))
+    messages, removed = edition_messages(briefs, manifest["day"], "morning", audit)
+    if removed or len(messages) != 1 or len(messages[0].articles) != manifest["articles"]:
+        raise RuntimeError("Review changed coverage or payload size")
+    html = messages[0].html.encode("utf-8")
+    return html, {**manifest, "sha256": sha256(html).hexdigest()}
+
+
+def _deliver(html, manifest, output):
     sender = PushPlus(os.environ["PUSHPLUS_TOKEN"], os.environ.get("PUSHPLUS_ACCESS_KEY", ""),
                       os.environ.get("PUSHPLUS_SECRET_KEY", ""))
     if not sender.token or os.environ.get("GITHUB_RUN_ATTEMPT") != "1":
@@ -74,12 +94,17 @@ def send(artifact, approval, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("replay", "send"))
+    parser.add_argument("mode", choices=("replay", "review", "send"))
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--approval", type=Path)
     args = parser.parse_args()
     if args.mode == "replay":
         replay(args.input, args.output)
+    elif args.mode == "review":
+        payload, manifest = reviewed(args.input, json.loads(args.approval.read_text(encoding="utf-8")))
+        args.output.mkdir(parents=True, exist_ok=True)
+        (args.output / "morning.html").write_bytes(payload)
+        save(args.output / "manifest.json", manifest)
     else:
         send(args.input, args.approval, args.output)
