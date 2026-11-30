@@ -2,7 +2,7 @@ name: Morning quality comparison
 on:
   push:
     branches: [release/pni-morning-quality]
-    paths: ['.github/workflows/morning-quality-check.yml', 'experiments/morning_review.py', 'experiments/morning-special-send.json']
+    paths: ['.github/workflows/morning-quality-check.yml', 'experiments/v14/pipeline.py', 'experiments/morning_review.py', 'experiments/morning-special-send.json']
 concurrency:
   group: pni-morning-special
   cancel-in-progress: false
