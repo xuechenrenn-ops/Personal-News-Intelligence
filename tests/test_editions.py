@@ -221,6 +221,8 @@ class EditionTests(TestCase):
         self.assertIn("不补写评价", generate_prompt)
         self.assertIn("evidence.u 的完整摘要", verify_prompt)
         self.assertIn("比对导读与正文", verify_prompt)
+        self.assertIn("至少写出一项实际发现", generate_prompt)
+        self.assertIn("只列评价指标的导读不得通过", verify_prompt)
         self.assertNotIn("v14-localized-titles", calls)
         packet = calls["v14-generate"].args[2]
         ortho = next(row for row in packet if row["id"] == ORTHO["id"])
@@ -233,6 +235,28 @@ class EditionTests(TestCase):
         self.assertIn("0.93–0.96", markup)
         self.assertIn("微调", markup)
         self.assertEqual(result["gate"][ORTHO["id"]]["result"], "accepted")
+
+    def test_morning_lead_rejection_preserves_verified_body_and_uses_conclusion(self):
+        sample = SAMPLE[MED["id"]]
+        method_only = "研究使用深度学习开发鼻咽窄带内镜分型系统，并设计了辅助阅片实验。"
+        copy = SAMPLE | {MED["id"]: sample | {"lead": method_only}}
+        scripted = ScriptedEditor(copy)
+
+        def editor(phase, prompt, items, **kwargs):
+            rows = scripted(phase, prompt, items, **kwargs)
+            if phase == "v14-verify":
+                for row in rows:
+                    if row["id"] == MED["id"]:
+                        row["valid"].remove("lead")
+            return rows
+
+        result, briefs = replay(self.root, "morning", editor=editor)
+        self.assertEqual(result["gate"][MED["id"]]["lead"], "semantic_verification_failed")
+        self.assertEqual(result["gate"][MED["id"]]["result"], "accepted")
+        markup = edition_messages(briefs, DAY, "morning", result)[0][0].html
+        self.assertNotIn(method_only, markup)
+        lead_block = markup.split("30秒今日导读", 1)[1].split("</div>", 1)[0]
+        self.assertIn(sample["conclusion"], lead_block)
 
     def test_morning_direct_conclusion_removes_attribution_not_hedging(self):
         conclusion = "该方法可能改善判别表现，仍需验证。"
