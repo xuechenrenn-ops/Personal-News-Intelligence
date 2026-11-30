@@ -49,7 +49,11 @@ def numbers(text):
 
 
 def outcome_scope(value, source):
-    """Prevent two common overstatements in translated model studies."""
+    """Check common distinctions between study design and reported outcomes."""
+    if (re.search(r"时间序列(?:分析|建模|模型)", value) and not re.search(
+            r"\btime[- ]series\b|\bsequential (?:data|model\w*|input\w*)\b|\brecurrent neural network\b|\b(?:LSTM|ARIMA)\b",
+            source, re.I)):
+        return False
     if re.search(r"\bdiscrimination\b", source, re.I) and re.search(r"获益最大|患者获益|临床获益", value):
         return False
     if re.search(r"\bbenchmark\b", source, re.I) and re.search(r"(?:有|具有)临床后果的错误|造成了临床伤害", value):

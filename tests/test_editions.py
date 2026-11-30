@@ -263,6 +263,8 @@ class EditionTests(TestCase):
             ("The model improved discrimination in the subgroup.", "在该亚组患者中获益最大。", "在该亚组区分度优势最明显。"),
             ("Clinically consequential errors concentrated on a subset of benchmark questions.",
              "具有临床后果的错误集中在少数题目。", "可能产生临床后果的错误集中在少数题目。"),
+            ("A cohort study with temporal model development and external validation.",
+             "研究采用时间序列模型和外部验证。", "研究按时间安排模型开发，并进行了外部验证。"),
         ):
             for value, passes in ((bad, False), (good, True)):
                 draft = {"conclusion": value, "refs": {"conclusion": ["u"]}}
