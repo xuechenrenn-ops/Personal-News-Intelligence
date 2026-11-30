@@ -243,6 +243,17 @@ class EditionTests(TestCase):
             kept, _ = formatted_copy(ORTHO, copy, {"result"}, {"u": "A cohort study (2011-22)."}, morning=True)
             self.assertEqual("result" in kept, passes)
 
+    def test_morning_distinguishes_model_performance_from_clinical_outcome(self):
+        for source, bad, good in (
+            ("The model improved discrimination in the subgroup.", "在该亚组患者中获益最大。", "在该亚组区分度优势最明显。"),
+            ("Clinically consequential errors concentrated on a subset of benchmark questions.",
+             "具有临床后果的错误集中在少数题目。", "可能产生临床后果的错误集中在少数题目。"),
+        ):
+            for value, passes in ((bad, False), (good, True)):
+                draft = {"conclusion": value, "refs": {"conclusion": ["u"]}}
+                kept, _ = formatted_copy(ORTHO, draft, {"conclusion"}, {"u": source}, morning=True)
+                self.assertEqual("conclusion" in kept, passes)
+
     def test_wrong_stage_number_is_rejected_even_if_mock_verifier_accepts(self):
         copy = SAMPLE[MED["id"]]
         changed = SAMPLE | {MED["id"]: copy | {"result": copy["result"].replace("0.974", "0.999")}}

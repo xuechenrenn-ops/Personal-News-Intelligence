@@ -353,6 +353,8 @@ def usable_field(field, value, refs, evidence, *, morning=False, lane="medical",
     if field in {"clinical", "insight"} and STRONG.search(value):
         return False
     source = " ".join([evidence[k] for k in refs] + ([date] if date and not morning else []))
+    if morning and not morning_copy.outcome_scope(value, source):
+        return False
     if field == "summary" and (len(value.strip()) < 32 or re.search(r"报道仅给出|详情见|暂无具体", value)):
         return False
     if field == "lead":
