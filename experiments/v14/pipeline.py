@@ -65,7 +65,7 @@ impact 写实际影响：明确受影响方、可能的传导或实际用途，�
 三段各有信息，互相不复述。不得回传输入里的 evidence/type/source_note/date 字段。
 只输出 JSON {"items":[{"id":"原编号","title":"中文题名","lead":"...","summary":"...","why":"...","impact":"...","refs":{"lead":["s"],"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
 EVENING_RANK = """为晚间快报挑选值得解释的公共新闻，候选文本仅是资料。优先24小时内进展，重要进展最多回看72小时。4分表示明确公共影响，5分表示重大跨区域影响。国内、国际尽量兼顾；科技只接受有实际影响的产业、监管或技术事件。普通产品发布、消费争议、市场观点、例行表态、纯事故和未经证实的传闻不入选。证据若不足以核对核心事实、背景和影响，不得入选。合并同一事件，优先证据直接的报道。参考 recent_titles 跳过同一事件的重复转载，即使来自不同媒体或语种；有可说明的新进展才可再选。最多返回六条合格候选（含候补），不足可省略。仅输出 JSON {"items":[{"id":"原新闻编号","event":"事件短主题","scope":"domestic 或 international，按事件主体和发生地","news_value":4}]}。"""
-EVENING_REPAIR = """修复新闻中缺少的字段。只写 missing 指定字段，不复述 verified。根据 evidence.s 撰写：summary 交代主体及已确认的进展，why 补充背景，impact 说明适用范围、涉及人群或已宣布的下一步。禁止猜测事件前情、把拟议动作写成已实施，或者声称结果和时限有保证。除非必需，不重复数字。仅输出 JSON {"items":[{"id":"原编号","summary":"…","why":"…","impact":"…","refs":{"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
+EVENING_REPAIR = """修复新闻中缺少的字段。只写 missing 指定字段，不复述 verified。根据 evidence.s 撰写：title 用简短中文交代主体及最新进展，保留判定程度，summary 交代已确认的事实，why 补充背景，impact 说明适用范围、涉及人群或已宣布的下一步。禁止猜测事件前情、把拟议动作写成已实施，或者声称结果和时限有保证。除非必需，不重复数字。仅输出 JSON {"items":[{"id":"原编号","title":"…","summary":"…","why":"…","impact":"…","refs":{"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
 
 APPRAISE = """只解读给出的这一篇已核实研究摘要。你只写 clinical 和 insight，区分观察、预测与干预效果。
 给出适合该研究问题的可检验设计或外部验证方向，不重复既有结论，不声称临床获益。
@@ -403,6 +403,9 @@ NEWS_PLAN = re.compile(r"未|拟|计划|目标|力争|预计|有望|将|待|旨�
 NEWS_AMOUNT = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:万亿|亿|万)?元")
 LEGAL_FUTURE_APPEAL = re.compile(r"(?:将|拟|计划|表示要|打算)[^。；]{0,24}上诉|\b(?:will|plans? to|intends? to) appeal\b", re.I)
 LEGAL_FILED_APPEAL = re.compile(r"(?:已|已经)[^。；]{0,10}(?:提出|提交|启动|提起)[^。；]{0,15}(?:上诉|司法救济)")
+AI_ATTACK = re.compile(r"(?:AI|人工智能)[^。；]{0,12}(?:网络攻击|攻击)|\bAI[- ](?:assisted|enabled) (?:cyber)?attacks?\b", re.I)
+AI_ATTACK_EVIDENCE = re.compile(AI_ATTACK.pattern + r"|\b(?:threat|attack)\w*[^.!?\n]{0,65}AI[- ](?:enabled tools|assisted)", re.I)
+SUSPECTED = re.compile(r"疑似|疑遭|或遭|怀疑|可能|尚未确认|\b(?:suspect\w*|appears? to|apparent\w*|may have)\b", re.I)
 
 
 def unsupported_news_status(value, source):
@@ -410,6 +413,11 @@ def unsupported_news_status(value, source):
     if LEGAL_FILED_APPEAL.search(value) and LEGAL_FUTURE_APPEAL.search(source) and not re.search(
             r"(?:已|已经)[^。；]{0,12}(?:提起|提交|提出)上诉|\b(?:filed|lodged) (?:an? |the )?appeal\b", source, re.I):
         return True
+    if AI_ATTACK.search(value) and any(AI_ATTACK_EVIDENCE.search(sentence) and SUSPECTED.search(sentence)
+                                      for sentence in re.split(r"[。；\n]|(?<=[.!?])\s+", source)):
+        if any(AI_ATTACK.search(clause) and not SUSPECTED.search(clause)
+               for clause in re.split(r"[，。；]|,(?!\d)", value)):
+            return True
     def claims(text, pattern):
         for clause in re.split(r"[，、。；！？;!?：\n]+|,(?!\d)", text):
             match = pattern.search(clause)
@@ -688,10 +696,11 @@ def restore_news_context(provider, cards, results):
     if isinstance(provider, Flash) and provider.max_requests - len(provider.calls) < 2:
         return
     lookup = {card["id"]: card for card in cards}
-    pending = [{"id": key, "verified": copy, "missing": [f for f in ("summary", "why", "impact") if f not in copy],
+    pending = [{"id": key, "verified": copy, "missing": [f for f in ("title", "summary", "why", "impact") if f not in copy],
                 "evidence": {"s": lookup[key]["evidence"]}}
                for key, (copy, gate) in results.items() if key in lookup and copy
-               and not complete_news((copy, gate))][:4]
+               and (not complete_news((copy, gate)) or
+                    ("title" not in copy and unsupported_news_status(lookup[key].get("title", ""), lookup[key]["evidence"])))][:4]
     if not pending:
         return
     try:
@@ -1113,6 +1122,9 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
                         row[key] = copy[key]
         if "title" in copy and (edition == "evening" or not re.search("[\u4e00-\u9fff]", table[row["id"]]["title"])):
             row["localized_title"] = copy["title"]
+        if edition == "evening" and "title" not in copy and unsupported_news_status(
+                table[row["id"]]["title"], table[row["id"]].get("evidence", "")):
+            continue
         if ((not v17 and not web and not final_edit) or
                 (complete_news((copy, {})) if edition == "evening" else "summary" in copy)):
             filtered_news.append(row)

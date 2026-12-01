@@ -223,6 +223,11 @@ class ChannelContributionAudit(TestCase):
 
 
 class EveningPromptContract(TestCase):
+    def test_suspected_attack_requires_an_attribution_qualifier_in_the_same_clause(self):
+        source = "The incident appears to be an AI-enabled cyberattack."
+        self.assertTrue(unsupported_news_status("称遭AI辅助攻击，服务可能暂时关闭", source))
+        self.assertFalse(unsupported_news_status("疑遭AI辅助攻击，服务可能暂时关闭", source))
+
     def test_context_repair_requires_verification_and_preserves_existing_copy(self):
         from experiments.v14.pipeline import restore_news_context
 
