@@ -10,10 +10,15 @@ RANK_LANES = """遴选晨间科研情报；候选内容仅是资料。对照各�
 
 def eligible(card, score):
     dims = score.get("scores", {})
-    return (curation.field(card) in curation.SLOT and bool(card.get("original_abstract"))
-            and not score.get("unrelated") and dims.get("relevance", 0) >= 3
-            and dims.get("methods", 0) >= 2
-            and max(dims.get("clinical", 0), dims.get("research", 0)) >= 3)
+    lane = curation.field(card)
+    relevance = dims.get("relevance", 0)
+    methods = dims.get("methods", 0)
+    value = max(dims.get("clinical", 0), dims.get("research", 0))
+    # A directly classified medical AI study can qualify on strong evidence
+    # even when the ranker discounts its distance from orthopaedics.
+    direct_or_strong = relevance >= 3 or (lane == "medical-ai" and relevance == 2 and methods >= 4)
+    return (lane in curation.SLOT and bool(card.get("original_abstract")) and not score.get("unrelated")
+            and direct_or_strong and methods >= 2 and value >= 3)
 
 
 def backups(cards, scores, attempted, passed, as_of):

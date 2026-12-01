@@ -434,6 +434,15 @@ class EditionTests(TestCase):
         editor = Mock(side_effect=AssertionError("missing registered abstract must not be sent to editor"))
         self.assertEqual(write_verified(editor, [MED], edition="morning"), ({}, {}, []))
 
+    def test_morning_medical_ai_can_qualify_on_evidence_at_lower_relevance(self):
+        from pni.morning import eligible
+
+        card = {"title": "Multimodal machine learning in cancer diagnosis", "original_abstract": "Prospective study."}
+        score = {"scores": {"relevance": 2, "methods": 4, "clinical": 3}}
+        self.assertTrue(eligible(card, score))
+        self.assertFalse(eligible(card, {"scores": {**score["scores"], "methods": 3}}))
+        self.assertFalse(eligible(card, {**score, "unrelated": True}))
+
     def test_morning_and_evening_capacity_and_rebuilt_lead(self):
         def article(name, section, size):
             return f"### {name}\n**栏目**　{section}\n{'中' * size}\n[来源](https://example.org/{name})\n"
