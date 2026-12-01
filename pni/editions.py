@@ -22,7 +22,7 @@ TECH = re.compile(r"半导体|芯片|人工智能|大模型|算力|先进制造|
 
 
 def news_topic(card):
-    return "technology" if TECH.search(card["title"]) else "major"
+    return "technology" if TECH.search(card["title"]) or TECH.search(card.get("evidence", "")[:240]) else "major"
 
 
 def edition_for_cron(cron):

@@ -17,7 +17,7 @@ def eligible(card, score):
     value = max(dims.get("clinical", 0), dims.get("research", 0))
     # Use direct clinical evidence when an established lane is discounted
     # solely because it is outside orthopaedic AI.
-    direct_or_strong = (relevance >= 3 or (lane == "medical-ai" and methods >= 3 and value >= 3)
+    direct_or_strong = (relevance >= 3 or (lane in {"ortho-ai", "medical-ai"} and methods >= 3 and value >= 3)
                         or (lane in {"clinical", "guideline"} and methods >= 3 and dims.get("clinical", 0) >= 3))
     return (lane in curation.SLOT and bool(card.get("original_abstract")) and not score.get("unrelated")
             and direct_or_strong and methods >= 2 and value >= 3)
