@@ -264,6 +264,14 @@ class OfflineBriefTests(TestCase):
         self.assertTrue(all("reserved_micro_cny" not in row for row in provider.calls))
         self.assertEqual(result["counts"], {"medical": 3, "policy": 1, "world": 1})
 
+    def test_empty_model_completion_fails_as_a_counted_request(self):
+        provider = Flash("offline-placeholder", max_requests=2)
+        with patch("experiments.run.api_json", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "Missing completion choice"):
+                provider("v14-score", "Editor", {"papers": [{"id": "A"}]})
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(provider.calls[0]["parse_error"], "Missing completion choice")
+
     def test_live_collectors_parse_rss_and_official_date_path_with_mocked_http(self):
         now = datetime.now(timezone.utc)
         datestamp = now.strftime("%Y%m%d")

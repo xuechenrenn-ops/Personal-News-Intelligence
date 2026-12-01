@@ -129,6 +129,15 @@ class Flash:
              **({"reasoning_effort": "low"} if thinking else {}),
              "response_format": {"type": "json_object"}},
         )
+        choices = response.get("choices") if isinstance(response, dict) else None
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            entry["parse_error"] = "Missing completion choice"
+            raise RuntimeError(entry["parse_error"])
+        choice = choices[0]
+        message = choice.get("message")
+        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+            entry["parse_error"] = "Missing completion content"
+            raise RuntimeError(entry["parse_error"])
         usage = response.get("usage") or {}
         if self.cost_guard:
             entry["peak_estimate_micro_cny"] = peak_cost(usage, input_limit, max_tokens)
@@ -145,9 +154,8 @@ class Flash:
                                     ensure_ascii=False), flush=True)
         if any((usage.get("server_tool_use") or {}).values()):
             raise RuntimeError("Unexpected server tool usage")
-        choice = response["choices"][0]
         entry["finish_reason"] = choice.get("finish_reason", "")
-        raw = choice["message"]["content"]
+        raw = message["content"]
         entry["raw_content"] = raw
         if choice["finish_reason"] != "stop":
             raise RuntimeError("Incomplete model output")
