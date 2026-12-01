@@ -57,7 +57,7 @@ EVENING_WRITE = """晚间新闻只写三部分，逐条对每篇候选各产出�
 title 写简短完整的中文事实标题，去掉网页栏目、评论式标语及截断尾句，保留主体与进展。
 lead 用一句中文说清最新事实和一项最有用的影响或限定，约40至85字。
 summary 写主体、动作与最关键的具体细节，只有原文确证事件日期时才写时间。省略不影响理解的公文编号，关键数字保持原精度。
-why 写清区别于最新进展的背景或必要脉络，例如既有规则、事件时间线或争议焦点。禁止换词复述 summary，引用其他事件须说明与本事件的直接关系。
+why 写清区别于最新进展的背景或必要脉络，例如既有规则、事件时间线或争议焦点。覆盖范围扩大不代表用途或功能刚推出，原文没交代旧规则时只写核实的现行范围或规模。禁止换词复述 summary，引用其他事件须说明与本事件的直接关系。
 impact 写实际影响：明确受影响方、可能的传导或实际用途，区分已观察到的后果、计划中事项和有条件的影响。拟议行动本身不证明任何法定状态或结果。不同监管后果各自对应原文条件，不合并为同一个结果。
 要求：只依据给定证据；不重复原文句子；不写空洞套话（如"意义重大""值得关注"却不给具体内容）；只说当事人已经完成的动作，声明将做的一律保留将来时。证据只支持适用范围、明确条件或相关方时，直说这一点，不补抽象的影响或历史先例。
 保留来源对原因的“疑似”“初步判断”等限定，标题也适用。除非对理解有实质作用且有原始发布机构证实，略去历史首次及访问次数等比较。报道安全或出口监管时，交代政策目的、适用范围与合规影响即可。
@@ -406,6 +406,8 @@ LEGAL_FILED_APPEAL = re.compile(r"(?:已|已经)[^。；]{0,10}(?:提出|提交|
 AI_ATTACK = re.compile(r"(?:AI|人工智能)[^。；]{0,12}(?:网络攻击|攻击)|\bAI[- ](?:assisted|enabled) (?:cyber)?attacks?\b", re.I)
 AI_ATTACK_EVIDENCE = re.compile(AI_ATTACK.pattern + r"|\b(?:threat|attack)\w*[^.!?\n]{0,65}AI[- ](?:enabled tools|assisted)", re.I)
 SUSPECTED = re.compile(r"疑似|疑遭|或遭|怀疑|可能|尚未确认|\b(?:suspect\w*|appears? to|apparent\w*|may have)\b", re.I)
+THREAT_ATTRIBUTION = re.compile(r"malicious (?:cyber )?threat actors|unauthori[sz]ed activity", re.I)
+HISTORICAL_FIRST = re.compile(r"(?:自|继)\d{4}年.{0,40}(?:首(?:次|度)|第[一1]次)|\bfirst\b[^.!?]{0,45}\bsince\s+\d{4}\b", re.I)
 
 
 def unsupported_news_status(value, source):
@@ -413,7 +415,8 @@ def unsupported_news_status(value, source):
     if LEGAL_FILED_APPEAL.search(value) and LEGAL_FUTURE_APPEAL.search(source) and not re.search(
             r"(?:已|已经)[^。；]{0,12}(?:提起|提交|提出)上诉|\b(?:filed|lodged) (?:an? |the )?appeal\b", source, re.I):
         return True
-    if AI_ATTACK.search(value) and any(AI_ATTACK_EVIDENCE.search(sentence) and SUSPECTED.search(sentence)
+    if AI_ATTACK.search(value) and any(SUSPECTED.search(sentence) and
+                                      (AI_ATTACK_EVIDENCE.search(sentence) or THREAT_ATTRIBUTION.search(sentence))
                                       for sentence in re.split(r"[。；\n]|(?<=[.!?])\s+", source)):
         if any(AI_ATTACK.search(clause) and not SUSPECTED.search(clause)
                for clause in re.split(r"[，。；]|,(?!\d)", value)):
@@ -480,6 +483,8 @@ def formatted_copy(card, proposal, accepted, evidence, *, morning=False, evening
             trace[field] = "unsupported_news_status"
             trace.setdefault("_rejected", {})[field] = {
                 "reason": "unsupported_news_status", "proposed": value}
+        elif evening and not card.get("official") and HISTORICAL_FIRST.search(value):
+            trace[field] = "historical_claim_needs_primary_source"
         else:
             kept[field] = ("\n".join(clean_text(line) for line in value.splitlines() if line.strip())
                            if morning and field == "result" else clean_text(value))
