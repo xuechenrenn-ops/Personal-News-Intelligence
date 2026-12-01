@@ -310,6 +310,7 @@ class EveningEndToEnd(TestCase):
                 env["PUSHPLUS_ACCESS_KEY"] = status_key
             with patch.dict("os.environ", env, clear=True), \
                     patch("requests.sessions.Session.request", side_effect=http), \
+                    patch("pni.production.delivery_suppressed", return_value=False), \
                     patch("pni.production.datetime", wraps=datetime) as clock, \
                     patch("urllib.request.urlopen",
                           side_effect=lambda req, timeout=0: urllib_router(req.full_url, data=req.data)) as deepseek:

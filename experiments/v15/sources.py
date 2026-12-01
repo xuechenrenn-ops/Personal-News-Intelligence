@@ -9,7 +9,9 @@ from experiments.stage2.channels import hints
 TOOL_PRICE = 5_000  # Historical experiment compatibility; production does not use cost accounting.
 MAX_TOOLS = 8
 NEWS = ("chinanews.com.cn", "bbc.co.uk", "bbc.com", "aljazeera.com", "nhsa.gov.cn",
-        "nhc.gov.cn", "nmpa.gov.cn", "gov.cn", "miit.gov.cn", "xinhuanet.com")
+        "nhc.gov.cn", "nmpa.gov.cn", "gov.cn", "miit.gov.cn", "xinhuanet.com", "news.cn", "people.com.cn",
+        "reuters.com", "apnews.com", "who.int", "un.org", "europa.eu")
+DOMESTIC = ("gov.cn", "chinanews.com.cn", "xinhuanet.com", "news.cn", "people.com.cn")
 POLICY_SITES = ("nhsa.gov.cn", "nhc.gov.cn", "nmpa.gov.cn", "gov.cn")
 FUNDING = ("nsfc.gov.cn",)
 MEETINGS = ("sportsmed.org", "aaos.org", "esska.org", "coa.org.cn")
@@ -114,9 +116,10 @@ def evening_supplements(tools, as_of, seen_urls, missing):
     queries = {
         "policy": (f"中国 医保 卫健 药监 医疗服务 最新政策 site:gov.cn OR site:nhsa.gov.cn OR site:nhc.gov.cn OR site:nmpa.gov.cn after:{day - timedelta(days=3)}", POLICY_SITES),
         "major": (f"国内外 重大事件 公共卫生 重要决定 lang:zh,en after:{day - timedelta(days=3)}", NEWS),
+        "domestic": (f"中国 国内 国务院 民生 社会 重要政策 公共事件 新进展 after:{day - timedelta(days=3)}", DOMESTIC),
         "technology": (f"人工智能 芯片 科技产业 重大进展 lang:zh,en after:{day - timedelta(days=3)}", NEWS),
     }
-    for lane in ("policy", "major", "technology"):
+    for lane in ("policy", "domestic", "major", "technology"):
         if lane not in missing:
             continue
         query, sites = queries[lane]
@@ -142,7 +145,8 @@ def evening_supplements(tools, as_of, seen_urls, missing):
                           "lane": "policy" if policy else "world", "title": title,
                           "source": urlsplit(url).hostname or "", "date": stamp, "url": url,
                           "primary": True, "official": policy, "evidence": evidence,
-                          "source_scope": "官方搜索线索" if policy else "DeepSeek Search 节选"})
+                          "source_scope": "官方搜索线索" if policy else "DeepSeek Search 节选",
+                          "domestic_search": lane == "domestic"})
             seen_urls.add(url)
     return cards, {"results": result_count, "added": len(cards), "missing": sorted(missing)}
 

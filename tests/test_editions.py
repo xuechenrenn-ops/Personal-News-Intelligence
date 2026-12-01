@@ -274,7 +274,8 @@ class EditionTests(TestCase):
         def editor(phase, prompt, items, **kwargs):
             rows = scripted(phase, prompt, items, **kwargs)
             if phase == "v14-score":
-                self.assertIn("高价值医疗 AI 不因缺少骨科关联", prompt)
+                self.assertIn("对临床医疗AI，不以骨科关联打分", prompt)
+                self.assertNotIn("你为骨科临床医生遴选科研情报", prompt)
                 if len(scripted.calls) == 1:
                     self.assertIn("medical-ai", {card["topic"] for card in items["papers"]})
                 for row in rows:

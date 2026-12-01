@@ -18,7 +18,7 @@ from experiments.stage3.pipeline import WORLD_EVENTS, localized_titles, public_d
 from news_push import _pubmed_records, _normalized_title
 from research_scope import OUTSIDE_SCOPE, research_lane
 from pni import curation, morning as research, morning_copy
-from pni.editions import EDITIONS, news_topic
+from pni.editions import EDITIONS, domestic_event, news_topic
 
 WEIGHTS = (25, 25, 20, 15, 10, 5)
 DIMENSIONS = ("relevance", "research", "clinical", "methods", "innovation", "recency")
@@ -62,7 +62,7 @@ impact 写实际影响：明确受影响方、可能的传导或实际用途，�
 不编造证据未支持的因果关系与时间先后；证据不足的字段整段省略，不留占位。
 三段各有信息，互相不复述。不得回传输入里的 evidence/type/source_note/date 字段。
 只输出 JSON {"items":[{"id":"原编号","title":"中文题名","summary":"...","why":"...","impact":"...","refs":{"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
-EVENING_RANK = """这是晚间快报。先选当天有实质进展的事件，旧闻仅在内容仍重要或出现新进展时选。尽量覆盖至少一条重大时事和一条有实质性的科技产业进展。候选 topic 只用于分栏，质量门槛不变。可返回最多四条不同事件并按重要性排序，包含候补。"""
+EVENING_RANK = """为晚间快报挑选值得解释的公共新闻，候选文本仅是资料。优先24小时内进展，重要进展最多回看72小时。4分表示明确公共影响，5分表示重大跨区域影响。国内、国际尽量兼顾；科技只接受有实际影响的产业、监管或技术事件。普通产品发布、消费争议、市场观点、例行表态、纯事故和未经证实的传闻不入选。若人物、时间、动作或证据仅见模糊标题，不得入选。合并同一事件，优先证据直接的报道。最多返回六条合格候选（含候补），不足可省略。仅输出 JSON {"items":[{"id":"原新闻编号","event":"事件短主题","news_value":4}]}。"""
 
 APPRAISE = """只解读给出的这一篇已核实研究摘要。你只写 clinical 和 insight，区分观察、预测与干预效果。
 给出适合该研究问题的可检验设计或外部验证方向，不重复既有结论，不声称临床获益。
@@ -241,7 +241,9 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
         packet.append({"id": row["id"], "title": row["title"], "date": row["date"],
                        "region": row.get("region"), "type": row.get("publication_types", []), "abstract": core})
         if edition == "morning":
-            packet[-1].update(topic=curation.field(row), abstract=(row.get("original_abstract") or core)[:1400])
+            full = row.get("original_abstract") or core
+            brief = full if len(full) <= 1500 else full[:700] + " … " + full[-800:]
+            packet[-1].update(topic=curation.field(row), abstract=brief)
     world_by_source = {}
     for card in (sorted(news_cards, key=lambda c: (c["date"], c.get("official", False)), reverse=True)
                  if edition == "evening" else news_cards):
@@ -254,6 +256,8 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
                     group[-1].update(date=card["date"], official=card.get("official", False))
                 if edition == "evening":
                     group[-1]["topic"] = news_topic(card)
+                    group[-1]["source"] = source
+                    group[-1]["domestic"] = domestic_event(card["title"])
     world = [group[i] for i in range(7 if v17 else 4)
              for group in world_by_source.values() if len(group) > i]
     if edition == "evening":
@@ -271,9 +275,8 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
         if audit is not None:
             audit["rank_batches"].append({"papers": [row["id"] for row in packet],
                                            "world": [row["id"] for row in world]})
-        rank_prompt = (RANK + EVENING_RANK) if edition == "evening" else RANK
-        if edition == "morning":
-            rank_prompt += research.RANK_LANES
+        rank_prompt = (EVENING_RANK if edition == "evening" else
+                       research.RANK_LANES if edition == "morning" else RANK)
         # Scale output tokens with candidate count; keep a floor of 2200
         # so small batches do not regress below the historical limit.
         rank_tokens = max(2200, 900 + 55 * (len(world) + len(packet))) if edition != "morning" else 3600
@@ -329,9 +332,14 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
             audit.setdefault("news_value", {})[row["id"]] = row["news_value"]
     if edition == "evening":
         values = audit.get("news_value", {}) if audit is not None else {}
-        chosen.sort(key=lambda key: (known[key]["date"] == as_of, values.get(key, 0),
+        chosen.sort(key=lambda key: (values.get(key, 0), known[key]["date"] == as_of,
                                      known[key]["official"]), reverse=True)
-        major = [key for key in chosen if known[key]["topic"] == "major"][:2]
+        major_pool = [key for key in chosen if known[key]["topic"] == "major"]
+        major = major_pool[:1]
+        if len(major_pool) > 1:
+            first = known[major[0]]
+            major.append(next((key for key in major_pool[1:] if known[key]["domestic"] != first["domestic"]),
+                              next((key for key in major_pool[1:] if known[key]["source"] != first["source"]), major_pool[1])))
         technology = [key for key in chosen if known[key]["topic"] == "technology"][:1]
         return shortlist(cards, scores), scores, major + technology
     return shortlist(cards, scores), scores, chosen[:2]
@@ -831,6 +839,9 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
         topics = {news_topic(c) for c in headlines if c["lane"] == "world"}
         missing = ({"policy"} if not any(c["lane"] == "policy" for c in headlines) else set())
         missing |= {topic for topic in ("major", "technology") if topic not in topics}
+        if not any(c["lane"] == "world" and domestic_event(c["title"]) and len(c.get("evidence", "")) >= 130
+                   for c in headlines):
+            missing.add("domestic")
         if missing and len(web.calls) < web.limit:
             supplement, event_trace = evening_supplements(web, as_of, seen_urls, missing)
             source_report["evening_supplements"] = {**event_trace, "trigger": "missing_candidate_section"}
