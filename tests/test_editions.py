@@ -458,6 +458,13 @@ class EditionTests(TestCase):
         self.assertFalse(outcome_scope("两处靶点各1200次脉冲", source))
         self.assertTrue(outcome_scope("在两个靶点施加1200次脉冲", source))
 
+    def test_evidence_levels_do_not_imply_all_included_studies_are_randomized(self):
+        from pni.morning_copy import outcome_scope
+
+        source = "The review included 20 studies (level of evidence 1 or 2)."
+        self.assertFalse(outcome_scope("纳入20项随机对照试验", source))
+        self.assertTrue(outcome_scope("纳入20项研究", source))
+
     def test_broad_mobility_terms_do_not_define_an_orthopaedic_slot(self):
         from pni.curation import field
 
