@@ -81,7 +81,7 @@ def localized_titles(provider, selected, cards):
     return kept
 
 
-def public_digest(cards):
+def public_digest(cards, *, policy_limit=1):
     policy = []
     world = []
     for card in cards:
@@ -108,7 +108,7 @@ def public_digest(cards):
             world.append((score, card["source"] in NATIONAL_FEEDS or "Al Jazeera" in card["source"], entry, event))
     world.sort(key=lambda row: -row[0])
     policy.sort(key=lambda row: row[:3] + (-(date.fromisoformat(row[3]).toordinal()),))
-    result = [policy[0][-1]] if policy and not policy[0][0] else []
+    result = [row[-1] for row in policy[:policy_limit] if not row[0]]
     if world:
         result.append(world[0][2])
         distinct = [row for row in world[1:] if not row[3] or row[3] != world[0][3]]

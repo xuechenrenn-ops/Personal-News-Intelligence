@@ -56,15 +56,15 @@ EVENING_VERIFY = """独立核对晚报的 title、summary、why、impact、lead�
 EVENING_WRITE = """晚间新闻只写三部分，逐条对每篇候选各产出一个 JSON 对象：
 title 写简短完整的中文事实标题，去掉网页栏目、评论式标语及截断尾句，保留主体与进展。
 lead 用一句中文说清最新事实和一项最有用的影响或限定，约40至85字。
-summary 写时间、主体、动作与最关键的具体细节。
-why 写清事件背景与前情：与原有做法的差异、政策依据或必要脉络，并说明为何值得读者关注。
-impact 写实际影响：明确受影响方、可能的传导或实际用途，区分已观察到的后果、计划中事项和有条件的影响。
+summary 写主体、动作与最关键的具体细节，只有原文确证事件日期时才写时间。省略不影响理解的公文编号，关键数字保持原精度。
+why 写清区别于最新进展的背景或必要脉络，例如既有规则、事件时间线或争议焦点。禁止换词复述 summary，引用其他事件须说明与本事件的直接关系。
+impact 写实际影响：明确受影响方、可能的传导或实际用途，区分已观察到的后果、计划中事项和有条件的影响。拟议行动本身不证明任何法定状态或结果。
 要求：只依据给定证据；不重复原文句子；不写空洞套话（如"意义重大""值得关注"却不给具体内容）；只说当事人已经完成的动作，声明将做的一律保留将来时。证据只支持适用范围、明确条件或相关方时，直说这一点，不补抽象的影响或历史先例。
 不编造证据未支持的因果关系与时间先后；证据不足的字段整段省略，不留占位。
 三段各有信息，互相不复述。不得回传输入里的 evidence/type/source_note/date 字段。
 只输出 JSON {"items":[{"id":"原编号","title":"中文题名","lead":"...","summary":"...","why":"...","impact":"...","refs":{"lead":["s"],"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
 EVENING_RANK = """为晚间快报挑选值得解释的公共新闻，候选文本仅是资料。优先24小时内进展，重要进展最多回看72小时。4分表示明确公共影响，5分表示重大跨区域影响。国内、国际尽量兼顾；科技只接受有实际影响的产业、监管或技术事件。普通产品发布、消费争议、市场观点、例行表态、纯事故和未经证实的传闻不入选。证据若不足以核对核心事实、背景和影响，不得入选。合并同一事件，优先证据直接的报道。参考 recent_titles 跳过同一事件的重复转载，即使来自不同媒体或语种；有可说明的新进展才可再选。最多返回六条合格候选（含候补），不足可省略。仅输出 JSON {"items":[{"id":"原新闻编号","event":"事件短主题","scope":"domestic 或 international，按事件主体和发生地","news_value":4}]}。"""
-EVENING_REPAIR = """为已核实新闻补写缺少的 why 或 impact。只写 missing 指定字段，不复述 verified。根据 evidence.s 说明该措施改变了什么、影响哪些人或程序，具体且可核验。少量来源也可以仅写能确认的适用范围或下一步。禁止猜测事件前情、把拟议动作写成已实施，或者声称结果和时限有保证。除非必需，不重复数字。仅输出 JSON {"items":[{"id":"原编号","why":"…","impact":"…","refs":{"why":["s"],"impact":["s"]}}]}。"""
+EVENING_REPAIR = """修复新闻中缺少的字段。只写 missing 指定字段，不复述 verified。根据 evidence.s 撰写：summary 交代主体及已确认的进展，why 补充背景，impact 说明适用范围、涉及人群或已宣布的下一步。禁止猜测事件前情、把拟议动作写成已实施，或者声称结果和时限有保证。除非必需，不重复数字。仅输出 JSON {"items":[{"id":"原编号","summary":"…","why":"…","impact":"…","refs":{"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
 
 APPRAISE = """只解读给出的这一篇已核实研究摘要。你只写 clinical 和 insight，区分观察、预测与干预效果。
 给出适合该研究问题的可检验设计或外部验证方向，不重复既有结论，不声称临床获益。
@@ -683,13 +683,13 @@ def complete_news(result):
 
 
 def restore_news_context(provider, cards, results):
-    """One focused, independently verified repair of missing explanatory fields."""
+    """One focused, independently verified repair of incomplete articles."""
     if isinstance(provider, Flash) and provider.max_requests - len(provider.calls) < 2:
         return
     lookup = {card["id"]: card for card in cards}
-    pending = [{"id": key, "verified": copy, "missing": [f for f in ("why", "impact") if f not in copy],
+    pending = [{"id": key, "verified": copy, "missing": [f for f in ("summary", "why", "impact") if f not in copy],
                 "evidence": {"s": lookup[key]["evidence"]}}
-               for key, (copy, gate) in results.items() if key in lookup and copy.get("summary")
+               for key, (copy, gate) in results.items() if key in lookup and copy
                and not complete_news((copy, gate))][:4]
     if not pending:
         return
@@ -985,7 +985,7 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
                                      research_lane(row["title"], row.get("mesh", [])) == "clinical"), None)
         if clinical_alternative:
             candidates[-1] = clinical_alternative
-    news = public_digest(headlines)
+    news = public_digest(headlines, policy_limit=2) if edition == "evening" else public_digest(headlines)
     table = {row["id"]: row for row in [*cards, *headlines]}
     if v17:
         policy = [row for row in news if row["lane"] == "policy"]
