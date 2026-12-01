@@ -450,6 +450,14 @@ class EditionTests(TestCase):
         self.assertTrue(outcome_scope("住院患者内科会诊的适宜性", "Hospitalist consult appropriateness"))
         self.assertFalse(outcome_scope("有潜力替代耗时的人工识别", "Potential to facilitate identification"))
 
+    def test_abstract_does_not_imply_per_site_or_total_when_unspecified(self):
+        from pni.morning_copy import outcome_scope
+
+        source = "Participants received 1200 pulses at two target points."
+        self.assertFalse(outcome_scope("两处靶点共1200次脉冲", source))
+        self.assertFalse(outcome_scope("两处靶点各1200次脉冲", source))
+        self.assertTrue(outcome_scope("在两个靶点施加1200次脉冲", source))
+
     def test_broad_mobility_terms_do_not_define_an_orthopaedic_slot(self):
         from pni.curation import field
 
