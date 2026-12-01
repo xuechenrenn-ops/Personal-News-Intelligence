@@ -60,7 +60,7 @@ summary 写主体、动作与最关键的具体细节，只有原文确证事件
 why 写清区别于最新进展的背景或必要脉络，例如既有规则、事件时间线或争议焦点。覆盖范围扩大不代表用途或功能刚推出，原文没交代旧规则时只写核实的现行范围或规模。禁止换词复述 summary，引用其他事件须说明与本事件的直接关系。
 impact 写实际影响：明确受影响方、可能的传导或实际用途，区分已观察到的后果、计划中事项和有条件的影响。拟议行动本身不证明任何法定状态或结果。不同监管后果各自对应原文条件，不合并为同一个结果。
 要求：只依据给定证据；不重复原文句子；不写空洞套话（如"意义重大""值得关注"却不给具体内容）；只说当事人已经完成的动作，声明将做的一律保留将来时。证据只支持适用范围、明确条件或相关方时，直说这一点，不补抽象的影响或历史先例。
-保留来源对原因的“疑似”“初步判断”等限定，标题也适用。除非对理解有实质作用且有原始发布机构证实，略去历史首次及访问次数等比较。报道安全或出口监管时，交代政策目的、适用范围与合规影响即可。
+保留来源对原因的“疑似”“初步判断”等限定，标题也适用。只确认部分地点的行动或状态时，标题不要合并为全部地点的状态。除非对理解有实质作用且有原始发布机构证实，略去历史首次及访问次数等比较。报道安全或出口监管时，交代政策目的、适用范围与合规影响即可，省略以往袭击的具体实施手法。
 不编造证据未支持的因果关系与时间先后；证据不足的字段整段省略，不留占位。
 三段各有信息，互相不复述。不得回传输入里的 evidence/type/source_note/date 字段。
 只输出 JSON {"items":[{"id":"原编号","title":"中文题名","lead":"...","summary":"...","why":"...","impact":"...","refs":{"lead":["s"],"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
@@ -440,6 +440,8 @@ HISTORICAL_FIRST = re.compile(r"(?:自|继)\d{4}年.{0,40}(?:首(?:次|度)|第[
                               r"(?:首(?:次|度)|第[一1]次)[^。；]{0,18}国事访问|"
                               r"(?:上一次|上次)[^。；]{0,40}(?:在|是|为)[^。；]{0,20}\d{4}年|"
                               r"\bfirst(?: state visit|[^.!?]{0,45}\bsince\s+\d{4}\b)", re.I)
+GROUP_REOPENED = re.compile(r"(?:[两二三四五2-9]|多)(?:处|个|家|站)[^，。；]{0,22}(?:重开|重新开放|恢复开放)|"
+                            r"(?:均|全部|皆|都)(?:已|已于[^，。；]{0,14})?(?:重开|重新开放|恢复开放)")
 
 
 def unsupported_news_status(value, source):
@@ -451,6 +453,8 @@ def unsupported_news_status(value, source):
             and not re.search(r"生效|执行|\benforce\w*|\b(?:stay|suspend)\w*", source, re.I)):
         return True
     if re.search(r"可(?:以)?主动申请注销", value) and re.search(r"应(?:当)?主动申请注销", source):
+        return True
+    if GROUP_REOPENED.search(value) and not GROUP_REOPENED.search(source):
         return True
     if re.search(r"公开(?:质询|作证|听证)", value) and re.search(r"闭门|closed[- ]door", source, re.I) and not re.search(
             r"公开(?:质询|作证|听证)|public (?:hearing|testimony)", source, re.I):

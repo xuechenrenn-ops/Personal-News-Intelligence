@@ -251,6 +251,11 @@ class EveningPromptContract(TestCase):
     def test_regulatory_duty_does_not_become_an_option(self):
         self.assertTrue(unsupported_news_status("持有人可主动申请注销", "持有人应当主动申请注销注册证书。"))
 
+    def test_reopening_one_site_cannot_imply_both_are_open(self):
+        source = "两处市场暂时关闭。其中一处已于18时重新开放。"
+        self.assertTrue(unsupported_news_status("两处市场关闭后重开", source))
+        self.assertFalse(unsupported_news_status("两处市场暂时关闭", source))
+
     def test_suspected_attack_requires_an_attribution_qualifier_in_the_same_clause(self):
         source = "The office said unauthorised activity appeared to be the result of malicious cyber threat actors."
         self.assertTrue(unsupported_news_status("称遭AI辅助攻击，服务可能暂时关闭", source))
