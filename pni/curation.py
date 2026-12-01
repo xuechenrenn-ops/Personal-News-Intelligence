@@ -38,7 +38,7 @@ def field(card):
     abstract = card.get("evidence", "")[:5000]
     base = research_lane(title, card.get("mesh", []))
     semantic = title + " " + abstract
-    ortho = base in {"clinical", "ortho-ai"} or bool(ORTHOPAEDIC.search(title))
+    ortho = base in {"clinical", "ortho-ai"} or bool(ORTHO_CONDITION.search(title) or ORTHOPAEDIC.search(title))
     if ortho and GUIDELINE.search(
             title + " " + " ".join(card.get("publication_types", []))):
         return "guideline"
