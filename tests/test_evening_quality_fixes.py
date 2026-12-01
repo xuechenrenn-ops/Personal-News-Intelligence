@@ -191,7 +191,10 @@ class EveningGapRecovery(TestCase):
             [row["id"] for row in evening_policy_refill_candidates(cards, {"failed": ({}, {})})],
             ["newer"],
         )
-        self.assertEqual(evening_policy_refill_candidates(cards, {"failed": ({"summary": "已核验"}, {})}), [])
+        incomplete = {"failed": ({"summary": "已核验"}, {})}
+        self.assertEqual([row["id"] for row in evening_policy_refill_candidates(cards, incomplete)], ["newer"])
+        complete = {"failed": ({"summary": "已核验", "why": "背景已核验", "impact": "影响已核验"}, {})}
+        self.assertEqual(evening_policy_refill_candidates(cards, complete), [])
 
 
 class ChannelContributionAudit(TestCase):

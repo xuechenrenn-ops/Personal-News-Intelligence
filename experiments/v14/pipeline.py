@@ -62,7 +62,7 @@ impact 写实际影响：明确受影响方、可能的传导或实际用途，�
 不编造证据未支持的因果关系与时间先后；证据不足的字段整段省略，不留占位。
 三段各有信息，互相不复述。不得回传输入里的 evidence/type/source_note/date 字段。
 只输出 JSON {"items":[{"id":"原编号","title":"中文题名","summary":"...","why":"...","impact":"...","refs":{"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
-EVENING_RANK = """为晚间快报挑选值得解释的公共新闻，候选文本仅是资料。优先24小时内进展，重要进展最多回看72小时。4分表示明确公共影响，5分表示重大跨区域影响。国内、国际尽量兼顾；科技只接受有实际影响的产业、监管或技术事件。普通产品发布、消费争议、市场观点、例行表态、纯事故和未经证实的传闻不入选。若人物、时间、动作或证据仅见模糊标题，不得入选。合并同一事件，优先证据直接的报道。最多返回六条合格候选（含候补），不足可省略。仅输出 JSON {"items":[{"id":"原新闻编号","event":"事件短主题","news_value":4}]}。"""
+EVENING_RANK = """为晚间快报挑选值得解释的公共新闻，候选文本仅是资料。优先24小时内进展，重要进展最多回看72小时。4分表示明确公共影响，5分表示重大跨区域影响。国内、国际尽量兼顾；科技只接受有实际影响的产业、监管或技术事件。普通产品发布、消费争议、市场观点、例行表态、纯事故和未经证实的传闻不入选。证据若不足以核对核心事实、背景和影响，不得入选。合并同一事件，优先证据直接的报道。参考 recent_titles 跳过同一事件的重复转载，即使来自不同媒体或语种；有可说明的新进展才可再选。最多返回六条合格候选（含候补），不足可省略。仅输出 JSON {"items":[{"id":"原新闻编号","event":"事件短主题","scope":"domestic 或 international，按事件主体和发生地","news_value":4}]}。"""
 
 APPRAISE = """只解读给出的这一篇已核实研究摘要。你只写 clinical 和 insight，区分观察、预测与干预效果。
 给出适合该研究问题的可检验设计或外部验证方向，不重复既有结论，不声称临床获益。
@@ -233,7 +233,8 @@ def cheap_case_mix(cards, maximum=22, *, v17=False):
     return chosen
 
 
-def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit=None, retry=False, edition=None):
+def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit=None, retry=False, edition=None,
+                      recent_titles=()):
     packet = []
     for row in cheap_case_mix(cards, maximum=8 if retry else (32 if edition == "morning" else 22), v17=v17):
         sections = abstract_packet(row)
@@ -257,7 +258,7 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
                 if edition == "evening":
                     group[-1]["topic"] = news_topic(card)
                     group[-1]["source"] = source
-                    group[-1]["domestic"] = domestic_event(card["title"])
+                    group[-1]["domestic"] = domestic_event(card["title"] + " " + card.get("evidence", "")[:240])
     world = [group[i] for i in range(7 if v17 else 4)
              for group in world_by_source.values() if len(group) > i]
     if edition == "evening":
@@ -280,8 +281,10 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
         # Scale output tokens with candidate count; keep a floor of 2200
         # so small batches do not regress below the historical limit.
         rank_tokens = max(2200, 900 + 55 * (len(world) + len(packet))) if edition != "morning" else 3600
-        tagged = provider("v17-score-refill" if retry else "v14-score", rank_prompt,
-                          {"date": as_of, "papers": packet, "world": world},
+        rank_input = {"date": as_of, "papers": packet, "world": world}
+        if edition == "evening" and recent_titles:
+            rank_input["recent_titles"] = list(recent_titles)
+        tagged = provider("v17-score-refill" if retry else "v14-score", rank_prompt, rank_input,
                           max_tokens=rank_tokens)
         if audit is not None:
             calls = getattr(provider, "calls", None)
@@ -328,6 +331,8 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
             continue
         topics.add(group)
         chosen.append(row["id"])
+        if edition == "evening" and row.get("scope") in {"domestic", "international"}:
+            known[row["id"]]["domestic"] = row["scope"] == "domestic"
         if audit is not None:
             audit.setdefault("news_value", {})[row["id"]] = row["news_value"]
     if edition == "evening":
@@ -665,11 +670,16 @@ def eligible_papers(ranked, scores):
             and meets_quality(scores.get(card["id"], {}))]
 
 
+def complete_news(result):
+    fields = result[0]
+    return all(fields.get(field) for field in ("summary", "why", "impact"))
+
+
 def evening_refill_candidates(headlines, selected_ids, results):
     """Return candidates for section deficits after verification, not merely after ranking."""
     verified = {"major": 0, "technology": 0}
     for card in headlines:
-        if card["id"] in selected_ids and results.get(card["id"], ({}, {}))[0].get("summary"):
+        if card["id"] in selected_ids and complete_news(results.get(card["id"], ({}, {}))):
             verified[news_topic(card)] += 1
     needed = {"major": max(0, 2 - verified["major"]),
               "technology": max(0, 1 - verified["technology"])}
@@ -680,14 +690,14 @@ def evening_refill_candidates(headlines, selected_ids, results):
 def evening_policy_refill_candidates(headlines, results):
     """Return one untried official-policy backup when all attempted summaries failed."""
     attempted = {card["id"] for card in headlines if card["lane"] == "policy" and card["id"] in results}
-    if any(results[key][0].get("summary") for key in attempted):
+    if any(complete_news(results[key]) for key in attempted):
         return []
     remaining = [card for card in headlines if card["lane"] == "policy" and card["id"] not in attempted]
     return sorted(remaining, key=lambda card: card["date"], reverse=True)[:1]
 
 
 def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, results, audit,
-               world_ids, old, live, edition=None):
+               world_ids, old, live, edition=None, *, web=None, recent_titles=()):
     """One bounded second pass. Preserve already verified items if it fails."""
     attempted = {card["id"] for card in candidates}
     passed = [card for card in candidates if results.get(card["id"], ({}, {}))[0].get("result")]
@@ -731,7 +741,8 @@ def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, re
         audit["reserve"] = "insufficient_model_requests"
         return [], [], {}, {}, []
     _, extra_scores, extra_world = ranked_candidates(
-        provider, pending, as_of, remaining_world, v17=True, audit=audit, retry=True, edition=edition)
+        provider, pending, as_of, remaining_world, v17=True, audit=audit, retry=True, edition=edition,
+        recent_titles=recent_titles)
     scores.update(extra_scores)
     alternates = curation.candidates(eligible_papers(backups, scores), scores, as_of, limit=len(missing)) if missing else []
     world_rows = [{"id": key, "lane": "world"} for key in extra_world]
@@ -741,6 +752,9 @@ def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, re
     if not top:
         audit["reserve"] = "no_qualified_candidates"
         return [], [], {}, {}, []
+    if edition == "evening" and web:
+        from experiments.v15.sources import enrich_news
+        audit["reserve_fetch"] = enrich_news(web, top)
     if live and not edition:
         lacking = [card for card in alternates if len(abstract_packet(card).get("r", "")) < 150]
         audit["reserve_open_full_text"] = curation.enrich_open_results(lacking[:1])
@@ -814,6 +828,8 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
     today = date.fromisoformat(as_of)
     history = read_index(history_path, today) if history_path else []
     old = {key for row in history for key in row["keys"]}
+    recent_titles = sorted({key[6:] for row in history if (today - date.fromisoformat(row["day"])).days <= 3
+                            for key in row["keys"] if key.startswith("title:")})[-30:] if edition == "evening" else ()
     notices = []
     dated_alerts = []
     if web and edition != "evening":
@@ -905,7 +921,8 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
                 scores.update(batch)
             ranked = shortlist(cards, scores)
         else:
-            ranked, scores, world_ids = ranked_candidates(provider, cards, as_of, headlines, **kwargs)
+            ranked, scores, world_ids = ranked_candidates(provider, cards, as_of, headlines,
+                                                         recent_titles=recent_titles, **kwargs)
     qualified = [c for c in ranked if not scores.get(c["id"], {}).get("unrelated") and
                  (research_lane(c["title"], c.get("mesh", [])) or c["id"] in scores)]
     if v17 and not fixed_ids:
@@ -977,7 +994,7 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
     elif v17 and not fixed_ids:
         extra, extra_news, extra_results, extra_drafts, extra_errors = fill_brief(
             provider, as_of, cards, headlines, ranked, scores, candidates, results,
-            trace, world_ids, old, evaluation is None, edition)
+            trace, world_ids, old, evaluation is None, edition, web=web, recent_titles=recent_titles)
         candidates += extra
         news += extra_news
         world_ids += [row["id"] for row in extra_news if row["lane"] == "world"]
@@ -1051,7 +1068,8 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
                         row[key] = copy[key]
         if "title" in copy and not re.search("[\u4e00-\u9fff]", table[row["id"]]["title"]):
             row["localized_title"] = copy["title"]
-        if (not v17 and not web and not final_edit) or "summary" in copy:
+        if ((not v17 and not web and not final_edit) or
+                (complete_news((copy, {})) if edition == "evening" else "summary" in copy)):
             filtered_news.append(row)
         elif not v17 and row["lane"] == "policy":
             evidence = table[row["id"]].get("evidence", "")

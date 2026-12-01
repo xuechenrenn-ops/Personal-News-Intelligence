@@ -2,6 +2,7 @@
 import re
 
 DOMESTIC_EVENT = re.compile(r"国务院|中国(?:央行|政府|内地|多地|市场)|全国(?:人大|政协|实施|部署)|国家(?:发展改革委|统计局|金融监管总局)|"
+                            r"商务部(?:会同|公告|发布)|新华社北京|省(?:政府|卫健委|医保局)|应急管理部|"
                             r"\bChina(?:'s)? (?:government|central bank|parliament|cabinet)\b", re.I)
 
 
