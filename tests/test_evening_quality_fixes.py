@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from experiments.v14.pipeline import (evening_policy_refill_candidates, evening_refill_candidates, is_input_echo,
                                       unsupported_news_status)
@@ -223,6 +223,16 @@ class ChannelContributionAudit(TestCase):
 
 
 class EveningPromptContract(TestCase):
+    def test_fetch_does_not_replace_a_fuller_official_source_with_a_shorter_excerpt(self):
+        from experiments.v15.sources import enrich_news
+
+        original = "原始公文节选，包括执行条件及后续安排。" * 30
+        card = {"id": "O1", "url": "https://example.gov.cn/notice", "evidence": original, "official": True}
+        tools = Mock()
+        tools.fetch.return_value = "简短抓取节选。" * 30
+        enrich_news(tools, [card])
+        self.assertEqual(card["evidence"], original)
+
     def test_recent_news_prioritizes_latest_editions_and_excludes_papers(self):
         from datetime import date
         from experiments.v14.pipeline import recent_news_titles

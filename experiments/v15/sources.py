@@ -101,7 +101,7 @@ def enrich_news(tools, cards):
     for card in cards:
         url = card["url"]
         data = tools.fetch(url, NEWS)
-        if len(data) >= 160:
+        if len(data) >= 160 and (not card.get("official") or len(data) > len(card.get("evidence", ""))):
             card["evidence"] = data
             card["source_scope"] = "报道正文节选"
         trace.append({"id": card["id"], "body_chars": len(data)})
