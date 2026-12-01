@@ -239,6 +239,7 @@ class EveningPromptContract(TestCase):
         from pni.editions import news_topic
 
         self.assertEqual(news_topic({"title": "工业机器人行业发布新版认证规范"}), "technology")
+        self.assertEqual(news_topic({"title": "地方推进就业帮扶", "evidence": "政策推进帮扶产业与就业。"}), "major")
 
     def test_one_secondary_headline_cannot_establish_a_historical_first(self):
         from experiments.v14.pipeline import news_title_needs_verification

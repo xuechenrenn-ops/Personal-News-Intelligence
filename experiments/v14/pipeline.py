@@ -273,7 +273,7 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
                 if v17:
                     group[-1].update(date=card["date"], official=card.get("official", False))
                 if edition == "evening":
-                    group[-1]["topic"] = news_topic(card)
+                    group[-1]["topic"] = card.setdefault("topic", news_topic(card))
                     group[-1]["source"] = source
                     group[-1]["domestic"] = domestic_event(card["title"] + " " + card.get("evidence", "")[:240])
     world = [group[i] for i in range(7 if v17 else 4)
@@ -451,6 +451,9 @@ def unsupported_news_status(value, source):
             and not re.search(r"生效|执行|\benforce\w*|\b(?:stay|suspend)\w*", source, re.I)):
         return True
     if re.search(r"可(?:以)?主动申请注销", value) and re.search(r"应(?:当)?主动申请注销", source):
+        return True
+    if re.search(r"公开(?:质询|作证|听证)", value) and re.search(r"闭门|closed[- ]door", source, re.I) and not re.search(
+            r"公开(?:质询|作证|听证)|public (?:hearing|testimony)", source, re.I):
         return True
     if AI_ATTACK.search(value) and any(SUSPECTED.search(sentence) and
                                       (AI_ATTACK_EVIDENCE.search(sentence) or THREAT_ATTRIBUTION.search(sentence))
