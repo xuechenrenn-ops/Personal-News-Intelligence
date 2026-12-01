@@ -26,6 +26,9 @@ ORDER = ("ortho-ai", "medical-ai", "guideline", "clinical", "possible")
 SLOT = {"guideline": "clinical", "clinical": "clinical",
         "ortho-ai": "ortho-ai", "medical-ai": "medical-ai"}
 DIAGNOSTIC_CONTEXT = re.compile(r"physicians?|radiologists?|patholog(?:y|ist)|endoscop\w*|biops\w*", re.I)
+ORTHO_CONDITION = re.compile(r"orthop(?:ae|e)di|arthroplast|arthroscop|fracture|menisc|ligament|osteotom|"
+                             r"laminoplast|osteoarthrit|rotator[- ]cuff|spinal fusion|vertebral|osteopor|"
+                             r"骨科|骨折|关节置换|半月板|肩袖|骨质疏松", re.I)
 
 
 def field(card):
@@ -36,7 +39,7 @@ def field(card):
     base = research_lane(title, card.get("mesh", []))
     semantic = title + " " + abstract
     ortho = base in {"clinical", "ortho-ai"} or bool(ORTHOPAEDIC.search(title))
-    if (ortho or ORTHOPAEDIC.search(abstract)) and GUIDELINE.search(
+    if ortho and GUIDELINE.search(
             title + " " + " ".join(card.get("publication_types", []))):
         return "guideline"
     method = re.search(r"(?:materials and )?methods?:\s*(.+?)(?=\s+(?:results?|findings?):|$)",
@@ -44,7 +47,7 @@ def field(card):
     if AI.search(title) or (
             method and AI.search(method[1])
             and re.search(r"predict|validat|automat|classif|模型|验证|预测|自动|分类", title, re.I)):
-        if ortho or ORTHOPAEDIC.search(abstract):
+        if ortho or ORTHO_CONDITION.search(abstract):
             return "ortho-ai"
         if CLINICAL_CONTEXT.search(semantic) or DIAGNOSTIC_CONTEXT.search(semantic):
             return "medical-ai"

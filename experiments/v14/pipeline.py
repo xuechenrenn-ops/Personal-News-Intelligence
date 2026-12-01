@@ -377,6 +377,9 @@ def usable_field(field, value, refs, evidence, *, morning=False, lane="medical",
         return False
     if field == "summary" and (len(value.strip()) < 32 or re.search(r"报道仅给出|详情见|暂无具体", value)):
         return False
+    if lane in {"policy", "world"} and field in {"why", "impact"} and re.search(
+            r"(?:原文|报道|材料|来源)(?:中)?(?:仅|只)(?:提及|给出|提供|交代)", value):
+        return False
     if field == "lead":
         from pni.presentation import readable_lead
         if not readable_lead(value):

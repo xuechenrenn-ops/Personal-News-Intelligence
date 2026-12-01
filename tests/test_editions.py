@@ -443,6 +443,18 @@ class EditionTests(TestCase):
         self.assertFalse(eligible(card, {"scores": {**score["scores"], "methods": 3}}))
         self.assertFalse(eligible(card, {**score, "unrelated": True}))
 
+    def test_broad_mobility_terms_do_not_define_an_orthopaedic_slot(self):
+        from pni.curation import field
+
+        cases = (
+            ("Predicting functional recovery after stroke", "Methods: machine learning model in rehabilitation patients with gait measures. Results: improved performance.", "medical-ai"),
+            ("Clinical practice guideline for systemic autoimmune disease", "The scope includes kidney, skin and musculoskeletal manifestations.", "possible"),
+            ("Clinical practice guideline for rotator cuff repair", "Recommendations for surgical indications.", "guideline"),
+        )
+        for title, evidence, expected in cases:
+            with self.subTest(title=title):
+                self.assertEqual(field({"title": title, "evidence": evidence}), expected)
+
     def test_morning_and_evening_capacity_and_rebuilt_lead(self):
         def article(name, section, size):
             return f"### {name}\n**栏目**　{section}\n{'中' * size}\n[来源](https://example.org/{name})\n"
