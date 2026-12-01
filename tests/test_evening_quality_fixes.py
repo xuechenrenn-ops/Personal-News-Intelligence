@@ -234,8 +234,9 @@ class EveningPromptContract(TestCase):
         self.assertTrue(unsupported_news_status("持有人可主动申请注销", "持有人应当主动申请注销注册证书。"))
 
     def test_suspected_attack_requires_an_attribution_qualifier_in_the_same_clause(self):
-        source = "The incident appears to be an AI-enabled cyberattack."
+        source = "The office said unauthorised activity appeared to be the result of malicious cyber threat actors."
         self.assertTrue(unsupported_news_status("称遭AI辅助攻击，服务可能暂时关闭", source))
+        self.assertTrue(unsupported_news_status("称遭AI辅助攻击 服务可能暂时关闭", source))
         self.assertFalse(unsupported_news_status("疑遭AI辅助攻击，服务可能暂时关闭", source))
 
     def test_context_repair_requires_verification_and_preserves_existing_copy(self):

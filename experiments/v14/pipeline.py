@@ -408,7 +408,7 @@ LEGAL_FUTURE_APPEAL = re.compile(r"(?:将|拟|计划|表示要|打算)[^。；]{
 LEGAL_FILED_APPEAL = re.compile(r"(?:已|已经)[^。；]{0,10}(?:提出|提交|启动|提起)[^。；]{0,15}(?:上诉|司法救济)")
 AI_ATTACK = re.compile(r"(?:AI|人工智能)[^。；]{0,12}(?:网络攻击|攻击)|\bAI[- ](?:assisted|enabled) (?:cyber)?attacks?\b", re.I)
 AI_ATTACK_EVIDENCE = re.compile(AI_ATTACK.pattern + r"|\b(?:threat|attack)\w*[^.!?\n]{0,65}AI[- ](?:enabled tools|assisted)", re.I)
-SUSPECTED = re.compile(r"疑似|疑遭|或遭|怀疑|可能|尚未确认|\b(?:suspect\w*|appears? to|apparent\w*|may have)\b", re.I)
+SUSPECTED = re.compile(r"疑似|疑遭|或遭|怀疑|可能|看似|似乎|尚未确认|\b(?:suspect\w*|appear(?:s|ed)? to|apparent\w*|may have)\b", re.I)
 THREAT_ATTRIBUTION = re.compile(r"malicious (?:cyber )?threat actors|unauthori[sz]ed activity", re.I)
 HISTORICAL_FIRST = re.compile(r"(?:自|继)\d{4}年.{0,40}(?:首(?:次|度)|第[一1]次)|"
                               r"(?:首(?:次|度)|第[一1]次)[^。；]{0,18}国事访问|"
@@ -421,12 +421,15 @@ def unsupported_news_status(value, source):
     if LEGAL_FILED_APPEAL.search(value) and LEGAL_FUTURE_APPEAL.search(source) and not re.search(
             r"(?:已|已经)[^。；]{0,12}(?:提起|提交|提出)上诉|\b(?:filed|lodged) (?:an? |the )?appeal\b", source, re.I):
         return True
+    if (LEGAL_FUTURE_APPEAL.search(source) and re.search(r"尚未(?:最终)?生效|暂(?:不|缓)执行|不必然立即执行", value)
+            and not re.search(r"生效|执行|\benforce\w*|\b(?:stay|suspend)\w*", source, re.I)):
+        return True
     if re.search(r"可(?:以)?主动申请注销", value) and re.search(r"应(?:当)?主动申请注销", source):
         return True
     if AI_ATTACK.search(value) and any(SUSPECTED.search(sentence) and
                                       (AI_ATTACK_EVIDENCE.search(sentence) or THREAT_ATTRIBUTION.search(sentence))
                                       for sentence in re.split(r"[。；\n]|(?<=[.!?])\s+", source)):
-        if any(AI_ATTACK.search(clause) and not SUSPECTED.search(clause)
+        if any((attack := AI_ATTACK.search(clause)) and not SUSPECTED.search(clause[:attack.end()])
                for clause in re.split(r"[，。；]|,(?!\d)", value)):
             return True
     def claims(text, pattern):
