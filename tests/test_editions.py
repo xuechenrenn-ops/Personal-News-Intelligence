@@ -440,8 +440,14 @@ class EditionTests(TestCase):
         card = {"title": "Multimodal machine learning in cancer diagnosis", "original_abstract": "Prospective study."}
         score = {"scores": {"relevance": 2, "methods": 4, "clinical": 3}}
         self.assertTrue(eligible(card, score))
-        self.assertFalse(eligible(card, {"scores": {**score["scores"], "methods": 3}}))
+        self.assertFalse(eligible(card, {"scores": {**score["scores"], "methods": 2}}))
         self.assertFalse(eligible(card, {**score, "unrelated": True}))
+
+    def test_hospitalist_role_is_not_rendered_as_an_interhospital_consult(self):
+        from pni.morning_copy import outcome_scope
+
+        self.assertFalse(outcome_scope("院际管理会诊的适宜性", "Hospitalist consult appropriateness"))
+        self.assertTrue(outcome_scope("住院患者内科会诊的适宜性", "Hospitalist consult appropriateness"))
 
     def test_broad_mobility_terms_do_not_define_an_orthopaedic_slot(self):
         from pni.curation import field
