@@ -1,5 +1,7 @@
 """Offline contract for two shared-pipeline editions and their final payloads."""
 from datetime import date, datetime
+from html import escape
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -10,9 +12,10 @@ from unittest.mock import Mock, patch
 
 from experiments.discover import CST, TECH_SOURCE, medical_card
 from experiments.run import Flash
-from experiments.v14.pipeline import copy_packet, prepare_preview, write_verified
+from experiments.v14.pipeline import copy_packet, formatted_copy, prepare_preview, write_verified
 from news_push import _pubmed_records, fetch_official_page_candidates
 from pni.editions import EDITIONS
+from pni.morning_copy import direct_conclusion
 from pni.presentation import document, measure, plan_edition
 from pni.production import FILES, claim, deliver_html, edition_messages, exclusion_history, main
 from tests.test_brief_offline import COPY, DAY, LOW, MED, ORTHO, POLICY, RCT, SPACE, ScriptedEditor, event, news
@@ -186,37 +189,41 @@ class EditionTests(TestCase):
         self.assertIn("5,404张", markup)
         self.assertIn("准确率为0.888，AUC为0.974", markup)
         self.assertIn("纳入12名医生和200张图像", markup)
-        self.assertIn("实际活检或漏诊", markup)
+        self.assertNotIn("实际活检或漏诊", markup)
         self.assertIn("干预共6次", markup)
-        self.assertIn("等量额外接触", markup)
-        for field in ("研究目的", "研究方法与结果", "结论"):
+        self.assertNotIn("等量额外接触", markup)
+        for field in ("研究目的", "研究方法与结果", "结论："):
             self.assertEqual(markup.count(f">{field}</b>"), 3)
+        self.assertNotIn("近期研究解读", markup)
         self.assertNotIn("结论与评价", markup)
         self.assertNotIn("作者结论：", markup)
         self.assertNotIn("编辑评价：", markup)
         for lead in (SAMPLE[ORTHO["id"]]["lead"], SAMPLE[MED["id"]]["lead"], SAMPLE[RCT["id"]]["lead"]):
             self.assertIn(lead, markup)
-        body = markup[markup.index(SAMPLE[MED["id"]]["title"]):]
+        for card in (ORTHO, MED, RCT):
+            self.assertIn(f">{escape(card['title'])}</h2>", markup)
+        self.assertNotIn(SAMPLE[MED["id"]]["title"], markup)
+        body = markup[markup.index(escape(MED["title"])):]
         self.assertLess(body.index("外部队列的准确率"), body.index("录制录像"))
         self.assertLess(body.index("录制录像"), body.index("前瞻性随机交叉阅片"))
         self.assertNotIn(">分阶段结果及解读</b>", markup)
         self.assertNotIn("未能从摘要核实", markup)
         self.assertNotIn("国内医疗民生", markup)
 
-    def test_morning_fewshot_prompt_and_full_abstract_keep_fine_tuning_result(self):
+    def test_morning_story_prompt_and_full_abstract_keep_fine_tuning_result(self):
         editor = Mock(side_effect=ScriptedEditor(SAMPLE))
         result, briefs = replay(self.root, "morning", editor=editor)
         calls = {call.args[0]: call for call in editor.call_args_list}
         generate_prompt = calls["v14-generate"].args[1]
         verify_prompt = calls["v14-verify"].args[1]
-        self.assertIn("表达范例", generate_prompt)
-        self.assertIn("禁止复用", generate_prompt)
-        self.assertIn("0.95", generate_prompt)
-        self.assertIn("核心研究问题＋主要发现", generate_prompt)
-        for lead in (SAMPLE[ORTHO["id"]]["lead"], SAMPLE[MED["id"]]["lead"], SAMPLE[RCT["id"]]["lead"]):
-            self.assertIn(lead, generate_prompt)
-        self.assertNotIn("表达范例", verify_prompt)
-        self.assertIn("唯一可用证据是 evidence.u 的完整摘要", verify_prompt)
+        self.assertIn("按研究故事组织", generate_prompt)
+        self.assertIn("标题、刊名、地域及引用已由程序处理", generate_prompt)
+        self.assertIn("不补写评价", generate_prompt)
+        self.assertIn("evidence.u 的完整摘要", verify_prompt)
+        self.assertIn("比对导读与正文", verify_prompt)
+        self.assertIn("至少写出一项实际发现", generate_prompt)
+        self.assertIn("只列评价指标的导读不得通过", verify_prompt)
+        self.assertNotIn("v14-localized-titles", calls)
         packet = calls["v14-generate"].args[2]
         ortho = next(row for row in packet if row["id"] == ORTHO["id"])
         self.assertEqual(ortho["evidence"], {"u": ABSTRACT_ORTHO["original_abstract"]})
@@ -228,6 +235,132 @@ class EditionTests(TestCase):
         self.assertIn("0.93–0.96", markup)
         self.assertIn("微调", markup)
         self.assertEqual(result["gate"][ORTHO["id"]]["result"], "accepted")
+
+    def test_morning_lead_rejection_preserves_verified_body_and_uses_conclusion(self):
+        sample = SAMPLE[MED["id"]]
+        method_only = "研究使用深度学习开发鼻咽窄带内镜分型系统，并设计了辅助阅片实验。"
+        copy = SAMPLE | {MED["id"]: sample | {"lead": method_only}}
+        scripted = ScriptedEditor(copy)
+
+        def editor(phase, prompt, items, **kwargs):
+            rows = scripted(phase, prompt, items, **kwargs)
+            if phase == "v14-verify":
+                for row in rows:
+                    if row["id"] == MED["id"]:
+                        row["valid"].remove("lead")
+            return rows
+
+        result, briefs = replay(self.root, "morning", editor=editor)
+        self.assertEqual(result["gate"][MED["id"]]["lead"], "semantic_verification_failed")
+        self.assertEqual(result["gate"][MED["id"]]["result"], "accepted")
+        markup = edition_messages(briefs, DAY, "morning", result)[0][0].html
+        self.assertNotIn(method_only, markup)
+        lead_block = markup.split("30秒今日导读", 1)[1].split("</div>", 1)[0]
+        self.assertIn(sample["conclusion"], lead_block)
+
+    def test_morning_scores_two_batches_then_refills_a_rejected_lane(self):
+        reserve = DEEP_MED | {"id": "99999999", "pmid": "99999999", "doi": "",
+                              "title": DEEP_MED["title"] + " — reserve",
+                              "url": "https://pubmed.ncbi.nlm.nih.gov/99999999/"}
+        fillers = [
+            ABSTRACT_RCT | {"id": str(n), "pmid": str(n), "doi": "",
+                            "title": f"{ABSTRACT_RCT['title']} — cohort {n}",
+                            "url": f"https://pubmed.ncbi.nlm.nih.gov/{n}/"}
+            for n in range(10000001, 10000066)
+        ]
+        scripted = ScriptedEditor(SAMPLE | {reserve["id"]: SAMPLE[MED["id"]]},
+                                  reject=[MED["id"]], weak=[c["id"] for c in fillers])
+
+        def editor(phase, prompt, items, **kwargs):
+            rows = scripted(phase, prompt, items, **kwargs)
+            if phase == "v14-score":
+                self.assertIn("高价值医疗 AI 不因缺少骨科关联", prompt)
+                if len(scripted.calls) == 1:
+                    self.assertIn("medical-ai", {card["topic"] for card in items["papers"]})
+                for row in rows:
+                    if row["id"] == MED["id"]:
+                        row["scores"] = [5] * 6
+            return rows
+
+        result = prepare_preview(self.root / "result.json", editor, edition="morning", final_edit=True,
+                                 evaluation=(DAY, [ABSTRACT_ORTHO, DEEP_MED, ABSTRACT_RCT, reserve, *fillers], [], {}))
+        audit = result["candidate_audit"]
+        batches = [batch["papers"] for batch in audit["rank_batches"]]
+        self.assertEqual([len(batch) for batch in batches], [32, 32])
+        self.assertEqual(len(set(batches[0] + batches[1])), 64)
+        self.assertEqual(audit["missing_after_first_draft"], ["medical-ai"])
+        self.assertEqual({card["id"] for card in result["selected"]},
+                         {ORTHO["id"], RCT["id"], reserve["id"]})
+
+    def test_morning_direct_conclusion_removes_attribution_not_hedging(self):
+        conclusion = "该方法可能改善判别表现，仍需验证。"
+        for prefix in ("作者认为，", "研究者认为", "作者指出：", "研究团队表示，"):
+            self.assertEqual(direct_conclusion(prefix + conclusion), conclusion)
+        self.assertEqual(direct_conclusion("作者提出一种新检测方法。"), "作者提出一种新检测方法。")
+        samples = SAMPLE | {MED["id"]: SAMPLE[MED["id"]] | {
+            "conclusion": "作者认为，" + SAMPLE[MED["id"]]["conclusion"]}}
+        result, briefs = replay(self.root, "morning", editor=ScriptedEditor(samples))
+        markup = edition_messages(briefs, DAY, "morning", result)[0][0].html
+        self.assertIn(">结论：</b>" + SAMPLE[MED["id"]]["conclusion"], markup)
+        self.assertNotIn("作者认为", markup)
+
+    def test_morning_result_rejects_conclusion_summary_and_duplicate_observation(self):
+        observation = "术后功能评分在两组之间未见统计学差异。"
+        draft = {"result": observation, "conclusion": "现有证据尚不能支持常规应用。",
+                 "refs": {"result": ["u"], "conclusion": ["u"]}}
+        evidence = {"u": "Postoperative function did not differ between groups. Evidence does not support routine use."}
+        for result, passes in ((observation, True), (observation * 2, False),
+                               (observation + "结论认为，尚不能支持常规应用。", False)):
+            kept, _ = formatted_copy(ORTHO, {**draft, "result": result}, set(draft), evidence, morning=True)
+            self.assertEqual("result" in kept, passes)
+            self.assertIn("conclusion", kept)
+
+    def test_morning_html_entities_display_as_text_not_literal_codes(self):
+        sample = SAMPLE[MED["id"]]
+        editor = ScriptedEditor(SAMPLE | {MED["id"]: sample | {
+            "result": sample["result"].replace("P<0.05", "P&lt;0.05")}})
+        result, briefs = replay(self.root, "morning", editor=editor)
+        markup = edition_messages(briefs, DAY, "morning", result)[0][0].html
+
+        class VisibleText(HTMLParser):
+            data = []
+
+            def handle_data(self, data):
+                self.data.append(data)
+
+        visible = VisibleText()
+        visible.feed(markup)
+        text = "".join(visible.data)
+        self.assertIn("均P＜0.05", text)
+        self.assertIn("Orthopaedics & Traumatology", text)
+        self.assertNotIn("&lt;", text)
+        self.assertNotIn("&amp;", text)
+
+    def test_morning_numeric_gate_translates_sign_and_percent_not_new_values(self):
+        draft = {"result": "效应量为-0.12，再撕裂率由18%降至8%，共22项研究。", "refs": {"result": ["u"]}}
+        evidence = {"u": "The SMD was - 0.12, with retear rates of 18%-8%, across twenty-two studies."}
+        kept, _ = formatted_copy(ORTHO, draft, {"result"}, evidence, morning=True)
+        self.assertIn("result", kept)
+        for wrong in (draft["result"].replace("-0.12", "0.12"), draft["result"].replace("22", "23")):
+            kept, _ = formatted_copy(ORTHO, draft | {"result": wrong}, {"result"}, evidence, morning=True)
+            self.assertNotIn("result", kept)
+        for years, passes in (("2011至2022年", True), ("2011至2023年", False)):
+            copy = draft | {"result": f"研究在{years}间开展。"}
+            kept, _ = formatted_copy(ORTHO, copy, {"result"}, {"u": "A cohort study (2011-22)."}, morning=True)
+            self.assertEqual("result" in kept, passes)
+
+    def test_morning_distinguishes_model_performance_from_clinical_outcome(self):
+        for source, bad, good in (
+            ("The model improved discrimination in the subgroup.", "在该亚组患者中获益最大。", "在该亚组区分度优势最明显。"),
+            ("Clinically consequential errors concentrated on a subset of benchmark questions.",
+             "具有临床后果的错误集中在少数题目。", "可能产生临床后果的错误集中在少数题目。"),
+            ("A cohort study with temporal model development and external validation.",
+             "研究采用时间序列模型和外部验证。", "研究按时间安排模型开发，并进行了外部验证。"),
+        ):
+            for value, passes in ((bad, False), (good, True)):
+                draft = {"conclusion": value, "refs": {"conclusion": ["u"]}}
+                kept, _ = formatted_copy(ORTHO, draft, {"conclusion"}, {"u": source}, morning=True)
+                self.assertEqual("conclusion" in kept, passes)
 
     def test_wrong_stage_number_is_rejected_even_if_mock_verifier_accepts(self):
         copy = SAMPLE[MED["id"]]

@@ -98,10 +98,10 @@ def number_set(text):
     return result
 
 
-def verify_fact(value, source, *, question=False, max_chars=290):
+def verify_fact(value, source, *, question=False, max_chars=290, numbers=number_set):
     if not isinstance(value, str) or not value.strip() or (max_chars is not None and len(value) > max_chars):
         return False
-    if not number_set(value) <= number_set(source):
+    if not numbers(value) <= numbers(source):
         return False
     if BAD_RATIO.search(value) or (not question and OBSERVATION.search(source) and CAUSAL.search(value)):
         return False
