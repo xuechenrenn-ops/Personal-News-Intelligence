@@ -294,6 +294,10 @@ def edition_messages(briefs, day, edition, result, **kwargs):
                         priorities=priorities, **kwargs)
 
 
+def delivery_suppressed(now):
+    return now.astimezone(CST).date() == date(2026, 12, 1)
+
+
 def execute(mode, output, edition=None, acceptance_id=None):
     now = datetime.now(CST)
     day = now.date().isoformat()
@@ -304,6 +308,11 @@ def execute(mode, output, edition=None, acceptance_id=None):
         raise RuntimeError("DeepSeek key is missing")
     sender = None
     state = None
+    preview_state = {}
+    if mode != "preview" and delivery_suppressed(now):
+        print("Beijing 2026-12-01: scheduled generation is preview-only; delivery suppressed.", flush=True)
+        mode = "preview"
+        preview_state = GitHubState(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"]).data
     if mode != "preview":
         sender = PushPlus(os.environ["PUSHPLUS_TOKEN"].strip(), os.environ.get("PUSHPLUS_ACCESS_KEY", "").strip(),
                           os.environ.get("PUSHPLUS_SECRET_KEY", "").strip())
@@ -323,7 +332,7 @@ def execute(mode, output, edition=None, acceptance_id=None):
         runtime = Path(temp)
         history = runtime / "history.json"
         source_health = runtime / "source-health.json"
-        data = state.data if state else {}
+        data = state.data if state else preview_state
         history.write_text(json.dumps(exclusion_history(data)), encoding="utf-8")
         source_health.write_text(json.dumps(data.get("source_health", {})), encoding="utf-8")
         result = prepare_preview(output / "result.json", provider, history_path=history,

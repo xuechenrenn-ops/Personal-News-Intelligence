@@ -16,7 +16,8 @@ class Ledger:
 
 class ProductionTests(unittest.TestCase):
     def test_schedule_requires_send_token_before_claim(self):
-        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "code", "PUSHPLUS_TOKEN": ""}, clear=True), \
+        with patch("pni.production.delivery_suppressed", return_value=False), \
+                patch.dict(os.environ, {"DEEPSEEK_API_KEY": "code", "PUSHPLUS_TOKEN": ""}, clear=True), \
                 patch("pni.production.GitHubState") as state:
             with self.assertRaisesRegex(RuntimeError, "PushPlus token is missing"):
                 execute("daily", Path("."), "evening")
