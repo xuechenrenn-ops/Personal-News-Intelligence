@@ -223,6 +223,11 @@ class ChannelContributionAudit(TestCase):
 
 
 class EveningPromptContract(TestCase):
+    def test_robotics_industry_story_is_a_technology_candidate(self):
+        from pni.editions import news_topic
+
+        self.assertEqual(news_topic({"title": "工业机器人行业发布新版认证规范"}), "technology")
+
     def test_one_secondary_headline_cannot_establish_a_historical_first(self):
         from experiments.v14.pipeline import news_title_needs_verification
 

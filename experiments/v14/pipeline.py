@@ -65,7 +65,7 @@ impact 写实际影响：明确受影响方、可能的传导或实际用途，�
 三段各有信息，互相不复述。不得回传输入里的 evidence/type/source_note/date 字段。
 只输出 JSON {"items":[{"id":"原编号","title":"中文题名","lead":"...","summary":"...","why":"...","impact":"...","refs":{"lead":["s"],"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
 EVENING_RANK = """为晚间快报挑选值得解释的公共新闻，候选文本仅是资料。优先24小时内进展，重要进展最多回看72小时。4分表示明确公共影响，5分表示重大跨区域影响。国内、国际尽量兼顾；科技只接受有实际影响的产业、监管或技术事件。普通产品发布、消费争议、市场观点、例行表态、纯事故和未经证实的传闻不入选。证据若不足以核对核心事实、背景和影响，不得入选。合并同一事件，优先证据直接的报道。参考 recent_titles 跳过同一事件的重复转载，即使来自不同媒体或语种；有可说明的新进展才可再选。最多返回六条合格候选（含候补），不足可省略。仅输出 JSON {"items":[{"id":"原新闻编号","event":"事件短主题","scope":"domestic 或 international，按事件主体和发生地","news_value":4}]}。"""
-EVENING_REPAIR = """修复新闻中缺少的字段。只写 missing 指定字段，不复述 verified。根据 evidence.s 撰写：title 用简短中文交代主体及最新进展，保留判定程度，summary 交代已确认的事实，why 补充背景，impact 说明适用范围、涉及人群或已宣布的下一步。禁止猜测事件前情、把拟议动作写成已实施，或者声称结果和时限有保证。除非必需，不重复数字。仅输出 JSON {"items":[{"id":"原编号","title":"…","summary":"…","why":"…","impact":"…","refs":{"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
+EVENING_REPAIR = """修复新闻中缺少的字段。只写 missing 指定字段，不复述 verified。根据 evidence.s 撰写：title 用简短中文交代主体及最新进展，保留判定程度，summary 交代已确认的事实，why 补充背景，impact 说明适用范围、涉及人群或已宣布的下一步。缺少独立资料时略去历史排名、访问次数、无关其他事件、调查未确认的归因。禁止猜测事件前情、把拟议动作写成已实施，或者声称结果和时限有保证。除非必需，不重复数字。仅输出 JSON {"items":[{"id":"原编号","title":"…","summary":"…","why":"…","impact":"…","refs":{"title":["s"],"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
 
 APPRAISE = """只解读给出的这一篇已核实研究摘要。你只写 clinical 和 insight，区分观察、预测与干预效果。
 给出适合该研究问题的可检验设计或外部验证方向，不重复既有结论，不声称临床获益。
@@ -348,7 +348,7 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
             first = known[major[0]]
             major.append(next((key for key in major_pool[1:] if known[key]["domestic"] != first["domestic"]),
                               next((key for key in major_pool[1:] if known[key]["source"] != first["source"]), major_pool[1])))
-        technology = [key for key in chosen if known[key]["topic"] == "technology"][:1]
+        technology = [key for key in chosen if known[key]["topic"] == "technology"][:2 if retry else 1]
         return shortlist(cards, scores), scores, major + technology
     return shortlist(cards, scores), scores, chosen[:2]
 
@@ -728,7 +728,9 @@ def restore_news_context(provider, cards, results):
     try:
         draft = provider("evening-context-repair", EVENING_REPAIR, pending, max_tokens=1200)
         by_id = {row["id"]: row for row in draft if isinstance(row, dict) and isinstance(row.get("id"), str)}
-        checks = [{"record": row, "proposed": by_id[row["id"]]} for row in pending if row["id"] in by_id]
+        checks = [{"record": row, "proposed": {k: v for k, v in by_id[row["id"]].items()
+                                                if k in row["missing"] or k == "refs"}}
+                  for row in pending if row["id"] in by_id]
         if not checks:
             return
         verified = provider("evening-context-verify", EVENING_VERIFY, checks, max_tokens=750)
