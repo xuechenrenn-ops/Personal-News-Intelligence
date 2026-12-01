@@ -36,6 +36,13 @@ node --test ops/cloudflare/worker.test.mjs
 
 候选提交先在发布分支通过 Ubuntu/Python 3.11 全量门禁，再快进到 `main`。真实验收必须由 Cloudflare Cron 触发；验收 ID 使用独立台账键，不占用正式刊期。工件保留 7 天，去重台账保留 30 天；验收键同样按日期到期。
 
+## 当前发布与七天观察
+
+- 正式入口为 [main](https://github.com/xuechenrenn-ops/Personal-News-Intelligence/commits/main/)。本轮晨报代码提交为 `f6c07e6661fdd3fe54433d7bef228eb0c19b629e`，上线前基线为 `e798982fea204b75422ae204fcf08b14f4f88920`。
+- 晨报按研究方向均衡送评，最多两批各 32 篇，核验后按缺栏递补。保留原始论文标题与引用，以完整摘要编辑核心发现导读、研究目的、研究方法与结果、结论。晚报业务保持冻结。
+- 发布验证包含 195 项 Python 测试及 9 项 Cloudflare Worker 测试。四组固定晚报输入的模型请求、筛选和 HTML 逐字节一致。用 12 月 1 日生产归档回放了候选分批、已保存文案核验及渲染。回放沿用保存的模型响应，现场检索和模型生成质量由后续自然刊期验证。
+- 北京时间 2026 年 12 月 2 日至 12 月 8 日连续观察两刊。记录刊期、运行提交、推送状态、晨报覆盖与核验情况及晚报异常。观察期冻结主动优化，偶发问题先记录，期满复盘。12 月 1 日晨报无需补发。
+
 ## 故障与回滚
 
 先核对 Cloudflare 日志、GitHub 作业、状态分支和 PushPlus 状态，再决定是否处置。存在 `accepted` 或 `submission_unknown` 时不得人工重发。代码回滚到已验证 SHA，状态分支不回滚；恢复从下一北京时间自然刊期开始。Cloudflare 失效时恢复上一已验证 Worker；只有获授权且确认刊期未占位后才使用当日补发入口。详细步骤见 [Cloudflare 调度说明](ops/cloudflare/README.md)。
