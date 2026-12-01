@@ -264,9 +264,11 @@ def ranked_candidates(provider, cards, as_of, news_cards=(), *, v17=False, audit
             brief = full if len(full) <= 1500 else full[:700] + " … " + full[-800:]
             packet[-1].update(topic=curation.field(row), abstract=brief)
     world_by_source = {}
-    for card in (sorted(news_cards, key=lambda c: (c["date"], c.get("official", False)), reverse=True)
+    for card in (sorted(news_cards, key=lambda c: (c["date"], c.get("official", False), "/video/" not in c.get("url", "")), reverse=True)
                  if edition == "evening" else news_cards):
         if card["lane"] == "world" and (not ACCIDENT.search(card["title"]) or EXCEPTION.search(card["title"])):
+            if edition == "evening" and "/video/" in card.get("url", "") and len(card.get("evidence", "")) < 280:
+                continue
             source = card["source"]
             group = world_by_source.setdefault(source, [])
             if v17 or len(group) < 4:
@@ -460,6 +462,13 @@ def unsupported_news_status(value, source):
     if re.search(r"公开(?:质询|作证|听证)", value) and re.search(r"闭门|closed[- ]door", source, re.I) and not re.search(
             r"公开(?:质询|作证|听证)|public (?:hearing|testimony)", source, re.I):
         return True
+    if re.search(r"closed[- ]door", source, re.I) and re.search(r"public (?:hearing|testimony)", source, re.I):
+        if re.search(r"听证(?:会)?为闭门", value) or (
+                re.search(r"Senate [\w ]{1,36}Committee[^。.!?\n]{0,35}public (?:hearing|testimony)", source, re.I)
+                and re.search(r"参议院[^，。；]{0,14}委员会(?:的)?闭门(?:质询|作证|问询|听证|接受)", value)):
+            return True
+        if re.search(r"闭门[^。；]{0,24}(?:这是|即)[^。；]{0,16}公开(?:作证|听证)", value):
+            return True
     if AI_ATTACK.search(value) and any(SUSPECTED.search(sentence) and
                                       (AI_ATTACK_EVIDENCE.search(sentence) or THREAT_ATTRIBUTION.search(sentence))
                                       for sentence in re.split(r"[。；\n]|(?<=[.!?])\s+", source)):

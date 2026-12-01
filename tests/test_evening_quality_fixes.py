@@ -256,6 +256,11 @@ class EveningPromptContract(TestCase):
         self.assertTrue(unsupported_news_status("两处市场关闭后重开", source))
         self.assertFalse(unsupported_news_status("两处市场暂时关闭", source))
 
+    def test_closed_interview_is_distinct_from_the_committee_public_hearing(self):
+        source = "An interview is behind closed doors. The Senate Banking Committee hosts his first public testimony."
+        self.assertTrue(unsupported_news_status("将在参议院银行委员会闭门作证", source))
+        self.assertFalse(unsupported_news_status("将先接受闭门问询，再参加参议院委员会公开作证", source))
+
     def test_suspected_attack_requires_an_attribution_qualifier_in_the_same_clause(self):
         source = "The office said unauthorised activity appeared to be the result of malicious cyber threat actors."
         self.assertTrue(unsupported_news_status("称遭AI辅助攻击，服务可能暂时关闭", source))
