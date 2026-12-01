@@ -223,6 +223,23 @@ class ChannelContributionAudit(TestCase):
 
 
 class EveningPromptContract(TestCase):
+    def test_context_repair_requires_verification_and_preserves_existing_copy(self):
+        from experiments.v14.pipeline import restore_news_context
+
+        card = {"id": "N", "lane": "policy", "evidence": "新办法适用于参加居民医保的门诊患者。"}
+        draft = {"id": "N", "why": "新办法明确了参加居民医保的门诊患者适用范围。",
+                 "impact": "医院下月可以停止提供门诊服务。", "refs": {"why": ["s"], "impact": ["s"]}}
+        calls = []
+
+        def provider(phase, prompt, records, **kwargs):
+            calls.append(phase)
+            return [draft] if len(calls) == 1 else [{"id": "N", "valid": ["why"]}]
+
+        copy = {"summary": "新办法已经公布。", "lead": "公布居民医保新办法。"}
+        restore_news_context(provider, [card], {"N": (copy, {})})
+        self.assertEqual(calls, ["evening-context-repair", "evening-context-verify"])
+        self.assertEqual(copy, {"summary": "新办法已经公布。", "lead": "公布居民医保新办法。", "why": draft["why"]})
+
     def test_evening_write_demands_chinese_title_and_no_echo(self):
         from experiments.v14.pipeline import EVENING_WRITE
         self.assertIn("中文题名", EVENING_WRITE, "title translation must be requested")
