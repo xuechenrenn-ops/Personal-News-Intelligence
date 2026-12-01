@@ -16,7 +16,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from experiments.v14.pipeline import evening_policy_refill_candidates, evening_refill_candidates, is_input_echo
+from experiments.v14.pipeline import (evening_policy_refill_candidates, evening_refill_candidates, is_input_echo,
+                                      unsupported_news_status)
 from experiments.v15.sources import SearchFetch, evening_supplements
 
 DRAFTS = json.loads(Path(__file__).with_name("fixtures").joinpath(
@@ -155,6 +156,11 @@ class FetchAudit(TestCase):
 
 
 class EveningGapRecovery(TestCase):
+    def test_intended_appeal_cannot_be_reported_as_already_filed(self):
+        evidence = "His lawyers say he will appeal to the highest court."
+        self.assertTrue(unsupported_news_status("辩护方已启动最高一级司法救济。", evidence))
+        self.assertFalse(unsupported_news_status("辩护方表示将提出上诉。", evidence))
+
     def test_failed_major_keeps_major_and_technology_backups_eligible(self):
         cards = [
             {"id": "kept", "lane": "world", "title": "重大国际事件", "date": "2026-11-29"},
