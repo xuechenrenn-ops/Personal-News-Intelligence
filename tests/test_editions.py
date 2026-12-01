@@ -448,6 +448,7 @@ class EditionTests(TestCase):
 
         self.assertFalse(outcome_scope("院际管理会诊的适宜性", "Hospitalist consult appropriateness"))
         self.assertTrue(outcome_scope("住院患者内科会诊的适宜性", "Hospitalist consult appropriateness"))
+        self.assertFalse(outcome_scope("有潜力替代耗时的人工识别", "Potential to facilitate identification"))
 
     def test_broad_mobility_terms_do_not_define_an_orthopaedic_slot(self):
         from pni.curation import field
