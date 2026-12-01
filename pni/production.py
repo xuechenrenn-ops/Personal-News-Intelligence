@@ -298,7 +298,7 @@ def delivery_suppressed(now):
     return now.astimezone(CST).date() == date(2026, 12, 1)
 
 
-def execute(mode, output, edition=None, acceptance_id=None):
+def execute(mode, output, edition=None, acceptance_id=None, *, read_preview_history=False):
     now = datetime.now(CST)
     day = now.date().isoformat()
     settings = EDITIONS[edition] if edition else {}
@@ -312,6 +312,8 @@ def execute(mode, output, edition=None, acceptance_id=None):
     if mode != "preview" and delivery_suppressed(now):
         print("Beijing 2026-12-01: scheduled generation is preview-only; delivery suppressed.", flush=True)
         mode = "preview"
+        read_preview_history = True
+    if mode == "preview" and read_preview_history:
         preview_state = GitHubState(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"]).data
     if mode != "preview":
         sender = PushPlus(os.environ["PUSHPLUS_TOKEN"].strip(), os.environ.get("PUSHPLUS_ACCESS_KEY", "").strip(),
@@ -342,6 +344,9 @@ def execute(mode, output, edition=None, acceptance_id=None):
         summary = {"mode": mode, "day": day, "counts": result["counts"], "model_calls": len(provider.calls),
                    "web_calls": len(web.calls), "provider_errors": len(result["errors"]),
                    "provider_failures": result["errors"]}
+        if mode == "preview" and read_preview_history:
+            summary.update(run_id=os.environ.get("GITHUB_RUN_ID"), commit=os.environ.get("GITHUB_SHA"),
+                           history_source="production_ledger_read_only", delivery_suppressed=True)
         summary.update(selection=result["selection"], candidate_audit=result["candidate_audit"],
                        field_gate=result["gate"])
         audit = result.get("run_audit")

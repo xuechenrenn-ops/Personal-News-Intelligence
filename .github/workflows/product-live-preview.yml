@@ -1,0 +1,42 @@
+name: Product live previews (no delivery)
+on:
+  push:
+    branches: [release/pni-product-20261201]
+    paths:
+      - '.github/workflows/product-live-preview.yml'
+      - 'pni/**'
+      - 'experiments/**'
+permissions:
+  contents: read
+jobs:
+  preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [morning, evening]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Fetch current sources, generate and verify without delivery
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          TAVILY_KEY: ${{ vars.PNI_ENABLE_TAVILY == 'true' && secrets.TAVILY_KEY || '' }}
+          GH_TOKEN: ${{ github.token }}
+          PNI_PREVIEW_EDITION: ${{ matrix.edition }}
+        run: |
+          python -c 'import os; from pathlib import Path; from pni.production import execute; execute("preview", Path(os.environ["RUNNER_TEMP"]) / "pni", os.environ["PNI_PREVIEW_EDITION"], read_preview_history=True)'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: product-preview-${{ matrix.edition }}
+          path: |
+            ${{ runner.temp }}/pni/news-preview/
+            ${{ runner.temp }}/pni/run-summary.json
+          retention-days: 7
