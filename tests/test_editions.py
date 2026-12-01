@@ -455,6 +455,14 @@ class EditionTests(TestCase):
             with self.subTest(title=title):
                 self.assertEqual(field({"title": title, "evidence": evidence}), expected)
 
+    def test_morning_orthopaedic_clinical_slot_does_not_require_an_ai_score(self):
+        from pni.morning import eligible
+
+        card = {"title": "Rotator cuff repair in a controlled trial", "original_abstract": "Clinical findings."}
+        score = {"scores": {"relevance": 1, "methods": 4, "clinical": 4}}
+        self.assertTrue(eligible(card, score))
+        self.assertFalse(eligible(card, {"scores": {**score["scores"], "methods": 2}}))
+
     def test_morning_and_evening_capacity_and_rebuilt_lead(self):
         def article(name, section, size):
             return f"### {name}\n**栏目**　{section}\n{'中' * size}\n[来源](https://example.org/{name})\n"
