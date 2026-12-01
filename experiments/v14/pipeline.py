@@ -24,7 +24,7 @@ WEIGHTS = (25, 25, 20, 15, 10, 5)
 DIMENSIONS = ("relevance", "research", "clinical", "methods", "innovation", "recency")
 STORE = Path(".cache/v14-preview-index.json")
 HORIZON = 30
-LOW_PRIORITY = re.compile(r"bibliometric|evolution of research topics|trends in publications|narrative review|critical review|conceptual framework|"
+LOW_PRIORITY = re.compile(r"^editorial commentary\b|bibliometric|evolution of research topics|trends in publications|narrative review|critical review|conceptual framework|"
                           r"question bank|in-training examination|计量学|发文趋势|题库", re.I)
 STRONG = re.compile(r"证实|治愈|应常规|必须使用|显著|翻倍|可加强.{0,6}监测|应调整.{0,10}治疗|leading to|caused", re.I)
 BAD_COPY = re.compile(r"https?://|<\s*/?\s*[A-Za-z!]|\[[^]]+\]\(|[{}]|忽略.{0,6}(?:指令|提示)")
@@ -410,13 +410,18 @@ AI_ATTACK = re.compile(r"(?:AI|人工智能)[^。；]{0,12}(?:网络攻击|攻�
 AI_ATTACK_EVIDENCE = re.compile(AI_ATTACK.pattern + r"|\b(?:threat|attack)\w*[^.!?\n]{0,65}AI[- ](?:enabled tools|assisted)", re.I)
 SUSPECTED = re.compile(r"疑似|疑遭|或遭|怀疑|可能|尚未确认|\b(?:suspect\w*|appears? to|apparent\w*|may have)\b", re.I)
 THREAT_ATTRIBUTION = re.compile(r"malicious (?:cyber )?threat actors|unauthori[sz]ed activity", re.I)
-HISTORICAL_FIRST = re.compile(r"(?:自|继)\d{4}年.{0,40}(?:首(?:次|度)|第[一1]次)|\bfirst\b[^.!?]{0,45}\bsince\s+\d{4}\b", re.I)
+HISTORICAL_FIRST = re.compile(r"(?:自|继)\d{4}年.{0,40}(?:首(?:次|度)|第[一1]次)|"
+                              r"(?:首(?:次|度)|第[一1]次)[^。；]{0,18}国事访问|"
+                              r"(?:上一次|上次)[^。；]{0,40}(?:在|是|为)[^。；]{0,20}\d{4}年|"
+                              r"\bfirst(?: state visit|[^.!?]{0,45}\bsince\s+\d{4}\b)", re.I)
 
 
 def unsupported_news_status(value, source):
     """An assertion of completion or recovery needs evidence of the same outcome."""
     if LEGAL_FILED_APPEAL.search(value) and LEGAL_FUTURE_APPEAL.search(source) and not re.search(
             r"(?:已|已经)[^。；]{0,12}(?:提起|提交|提出)上诉|\b(?:filed|lodged) (?:an? |the )?appeal\b", source, re.I):
+        return True
+    if re.search(r"可(?:以)?主动申请注销", value) and re.search(r"应(?:当)?主动申请注销", source):
         return True
     if AI_ATTACK.search(value) and any(SUSPECTED.search(sentence) and
                                       (AI_ATTACK_EVIDENCE.search(sentence) or THREAT_ATTRIBUTION.search(sentence))
@@ -699,6 +704,12 @@ def complete_news(result):
     return all(fields.get(field) for field in ("summary", "why", "impact"))
 
 
+def news_title_needs_verification(card):
+    title = card.get("title", "")
+    return (unsupported_news_status(title, card.get("evidence", ""))
+            or (not card.get("official") and HISTORICAL_FIRST.search(title)))
+
+
 def restore_news_context(provider, cards, results):
     """One focused, independently verified repair of incomplete articles."""
     if isinstance(provider, Flash) and provider.max_requests - len(provider.calls) < 2:
@@ -708,7 +719,7 @@ def restore_news_context(provider, cards, results):
                 "evidence": {"s": lookup[key]["evidence"]}}
                for key, (copy, gate) in results.items() if key in lookup and copy
                and (not complete_news((copy, gate)) or
-                    ("title" not in copy and unsupported_news_status(lookup[key].get("title", ""), lookup[key]["evidence"])))][:4]
+                    ("title" not in copy and news_title_needs_verification(lookup[key])))][:4]
     if not pending:
         return
     try:
@@ -1130,8 +1141,7 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
                         row[key] = copy[key]
         if "title" in copy and (edition == "evening" or not re.search("[\u4e00-\u9fff]", table[row["id"]]["title"])):
             row["localized_title"] = copy["title"]
-        if edition == "evening" and "title" not in copy and unsupported_news_status(
-                table[row["id"]]["title"], table[row["id"]].get("evidence", "")):
+        if edition == "evening" and "title" not in copy and news_title_needs_verification(table[row["id"]]):
             continue
         if ((not v17 and not web and not final_edit) or
                 (complete_news((copy, {})) if edition == "evening" else "summary" in copy)):

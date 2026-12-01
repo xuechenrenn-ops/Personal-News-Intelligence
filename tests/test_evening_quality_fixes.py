@@ -223,6 +223,16 @@ class ChannelContributionAudit(TestCase):
 
 
 class EveningPromptContract(TestCase):
+    def test_one_secondary_headline_cannot_establish_a_historical_first(self):
+        from experiments.v14.pipeline import news_title_needs_verification
+
+        story = {"title": "A leader makes first state visit abroad", "evidence": "A state visit was announced."}
+        self.assertTrue(news_title_needs_verification(story))
+        self.assertFalse(news_title_needs_verification({**story, "official": True}))
+
+    def test_regulatory_duty_does_not_become_an_option(self):
+        self.assertTrue(unsupported_news_status("持有人可主动申请注销", "持有人应当主动申请注销注册证书。"))
+
     def test_suspected_attack_requires_an_attribution_qualifier_in_the_same_clause(self):
         source = "The incident appears to be an AI-enabled cyberattack."
         self.assertTrue(unsupported_news_status("称遭AI辅助攻击，服务可能暂时关闭", source))
