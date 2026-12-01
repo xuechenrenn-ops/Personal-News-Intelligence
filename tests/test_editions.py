@@ -444,11 +444,13 @@ class EditionTests(TestCase):
         self.assertFalse(eligible(card, {**score, "unrelated": True}))
 
     def test_hospitalist_role_is_not_rendered_as_an_interhospital_consult(self):
-        from pni.morning_copy import outcome_scope
+        from pni.morning_copy import outcome_scope, plain_copy
 
         self.assertFalse(outcome_scope("院际管理会诊的适宜性", "Hospitalist consult appropriateness"))
         self.assertTrue(outcome_scope("住院患者内科会诊的适宜性", "Hospitalist consult appropriateness"))
         self.assertFalse(outcome_scope("有潜力替代耗时的人工识别", "Potential to facilitate identification"))
+        self.assertEqual(plain_copy("住院医师共同管理会诊", "Hospitalist comanagement"), "住院内科医生共同管理会诊")
+        self.assertEqual(plain_copy("住院医师会诊", "The resident and hospitalist took part."), "住院医师会诊")
 
     def test_abstract_does_not_imply_per_site_or_total_when_unspecified(self):
         from pni.morning_copy import outcome_scope

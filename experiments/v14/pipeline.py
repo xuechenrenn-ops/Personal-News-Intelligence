@@ -110,10 +110,10 @@ def repair_results(provider, packet, proposals, verification, *, morning=False):
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row["id"] not in eligible:
             continue
         identifier = row["id"]
-        value = morning_copy.plain_copy(row.get("result")) if morning else row.get("result")
+        source = eligible[identifier]
+        value = morning_copy.plain_copy(row.get("result"), source["result_evidence"]) if morning else row.get("result")
         if not isinstance(value, str) or not re.search("[\u4e00-\u9fff]", value):
             continue
-        source = eligible[identifier]
         anchor = source["ref"]
         if not usable_field("result", value, [anchor], {anchor: source["result_evidence"]},
                             morning=morning or anchor == "u"):
@@ -635,8 +635,9 @@ def write_verified(provider, cards, *, supplementary=None, targeted_repair=False
                              "reason": str(error)[:90]})
     proposals = {row["id"]: row for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)}
     if morning:
-        proposals = {key: {**row, **{field: morning_copy.plain_copy(row[field]) for field in morning_copy.FIELDS
-                                    if field in row}}
+        abstracts = {row["id"]: row["evidence"]["u"] for row in packet}
+        proposals = {key: {**row, **{field: morning_copy.plain_copy(row[field], abstracts.get(key, ""))
+                                    for field in morning_copy.FIELDS if field in row}}
                      for key, row in proposals.items()}
     deep = next((row for row in packet if row["type"] == "medical" and row["id"] in proposals
                  and {"m", "r"} <= row["evidence"].keys()), None)

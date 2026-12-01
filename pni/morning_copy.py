@@ -45,8 +45,13 @@ def direct_conclusion(value):
     return _CONCLUSION_INTRO.sub("", value.strip())
 
 
-def plain_copy(value):
-    return _ENTITY.sub(lambda match: unescape(match[0]), value) if isinstance(value, str) else value
+def plain_copy(value, source=""):
+    if not isinstance(value, str):
+        return value
+    value = _ENTITY.sub(lambda match: unescape(match[0]), value)
+    if re.search(r"\bhospitalists?\b", source, re.I) and not re.search(r"\bresidents?\b", source, re.I):
+        value = re.sub(r"(?:住院医师|医院医生)(?=的?(?:会诊|共同管理|共管|对术后))", "住院内科医生", value)
+    return value
 
 
 def observation_only(value):
