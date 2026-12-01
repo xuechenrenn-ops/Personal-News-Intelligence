@@ -223,6 +223,18 @@ class ChannelContributionAudit(TestCase):
 
 
 class EveningPromptContract(TestCase):
+    def test_recent_news_prioritizes_latest_editions_and_excludes_papers(self):
+        from datetime import date
+        from experiments.v14.pipeline import recent_news_titles
+
+        history = [
+            {"day": "2026-11-30", "keys": ["title:z-old-news"]},
+            {"day": "2026-12-01", "keys": ["pmid:1", "title:a-paper"]},
+            {"day": "2026-12-01", "keys": ["title:a-new-news"]},
+            {"day": "2026-11-27", "keys": ["title:out-of-window"]},
+        ]
+        self.assertEqual(recent_news_titles(history, date(2026, 12, 1)), ("a-new-news", "z-old-news"))
+
     def test_robotics_industry_story_is_a_technology_candidate(self):
         from pni.editions import news_topic
 

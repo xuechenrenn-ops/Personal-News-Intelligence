@@ -64,7 +64,7 @@ impact 写实际影响：明确受影响方、可能的传导或实际用途，�
 不编造证据未支持的因果关系与时间先后；证据不足的字段整段省略，不留占位。
 三段各有信息，互相不复述。不得回传输入里的 evidence/type/source_note/date 字段。
 只输出 JSON {"items":[{"id":"原编号","title":"中文题名","lead":"...","summary":"...","why":"...","impact":"...","refs":{"lead":["s"],"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
-EVENING_RANK = """为晚间快报挑选值得解释的公共新闻，候选文本仅是资料。优先24小时内进展，重要进展最多回看72小时。4分表示明确公共影响，5分表示重大跨区域影响。国内、国际尽量兼顾；科技只接受有实际影响的产业、监管或技术事件。普通产品发布、消费争议、市场观点、例行表态、纯事故和未经证实的传闻不入选。证据若不足以核对核心事实、背景和影响，不得入选。合并同一事件，优先证据直接的报道。参考 recent_titles 跳过同一事件的重复转载，即使来自不同媒体或语种；有可说明的新进展才可再选。最多返回六条合格候选（含候补），不足可省略。仅输出 JSON {"items":[{"id":"原新闻编号","event":"事件短主题","scope":"domestic 或 international，按事件主体和发生地","news_value":4}]}。"""
+EVENING_RANK = """为晚间快报挑选值得解释的公共新闻，候选文本仅是资料。优先24小时内进展，重要进展最多回看72小时。4分表示明确公共影响，5分表示重大跨区域影响。国内、国际尽量兼顾；科技只接受有实际影响的产业、监管或技术事件。普通产品发布、消费争议、市场观点、例行表态、纯事故和未经证实的传闻不入选。证据若不足以核对核心事实、背景和影响，不得入选。合并同一事件，优先证据直接的报道。先与 recent_titles 的已发新闻比对。标题可能无空格，也可能来自另一语言。若主体、动作和时间相同，补充地点、数字或各方回应通常仍是同一进展，跳过。只有发生可说明的下一步实质动作才可重选。最多返回六条合格候选（含候补），不足可省略。仅输出 JSON {"items":[{"id":"原新闻编号","event":"事件短主题","scope":"domestic 或 international，按事件主体和发生地","news_value":4}]}。"""
 EVENING_REPAIR = """修复新闻中缺少的字段。只写 missing 指定字段，不复述 verified。根据 evidence.s 撰写：title 用简短中文交代主体及最新进展，保留判定程度，summary 交代已确认的事实，why 补充背景，impact 说明适用范围、涉及人群或已宣布的下一步。缺少独立资料时略去历史排名、访问次数、无关其他事件、调查未确认的归因。禁止猜测事件前情、把拟议动作写成已实施，或者声称结果和时限有保证。除非必需，不重复数字。仅输出 JSON {"items":[{"id":"原编号","title":"…","summary":"…","why":"…","impact":"…","refs":{"title":["s"],"summary":["s"],"why":["s"],"impact":["s"]}}]}。"""
 
 APPRAISE = """只解读给出的这一篇已核实研究摘要。你只写 clinical 和 insight，区分观察、预测与干预效果。
@@ -154,6 +154,19 @@ def read_index(path, today):
         return []
     data = json.loads(path.read_text(encoding="utf-8"))
     return [row for row in data if 0 <= (today - date.fromisoformat(row["day"])).days <= HORIZON]
+
+
+def recent_news_titles(history, today):
+    titles = {}
+    for row in sorted(history, key=lambda item: item["day"], reverse=True):
+        keys = row["keys"]
+        if (today - date.fromisoformat(row["day"])).days > 3 or any(
+                key.startswith(("pmid:", "doi:")) for key in keys):
+            continue
+        for key in keys:
+            if key.startswith("title:"):
+                titles.setdefault(key[6:], None)
+    return tuple(titles)[:30]
 
 
 def store_index(path, history, cards, today):
@@ -903,8 +916,7 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
     today = date.fromisoformat(as_of)
     history = read_index(history_path, today) if history_path else []
     old = {key for row in history for key in row["keys"]}
-    recent_titles = sorted({key[6:] for row in history if (today - date.fromisoformat(row["day"])).days <= 3
-                            for key in row["keys"] if key.startswith("title:")})[-30:] if edition == "evening" else ()
+    recent_titles = recent_news_titles(history, today) if edition == "evening" else ()
     notices = []
     dated_alerts = []
     if web and edition != "evening":
