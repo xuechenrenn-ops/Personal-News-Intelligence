@@ -1,4 +1,4 @@
-name: Evening health experiment round 2 (preview only)
+name: Evening health experiment round 3 (preview only)
 on:
   push:
     branches: [experiment/pni-evening-health-live-20261205]
@@ -17,6 +17,28 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
+      - name: Check real historical search results
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from experiments.run import Flash
+          from experiments.v15.sources import SearchFetch, evening_supplements, enrich_news
+          from pni.evening_health import shortlist
+          headers = Flash(os.environ["DEEPSEEK_API_KEY"]).headers
+          rows = []
+          for day in ("2026-12-02", "2026-12-03", "2026-12-04"):
+              web = SearchFetch(headers, 3)
+              cards, audit = evening_supplements(web, day, set(), {"policy"})
+              ranked = shortlist(cards, day)[:2]
+              fetched = enrich_news(web, ranked)
+              rows.append({"date": day, "audit": audit, "calls": web.calls, "candidates": cards, "shortlist": [card["id"] for card in ranked], "fetched": fetched})
+          out = Path(os.environ["RUNNER_TEMP"]) / "pni-health-trial"
+          out.mkdir(exist_ok=True)
+          (out / "source-replay.json").write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+          PY
       - name: Generate live evening edition with delivery disabled
         if: always()
         env:

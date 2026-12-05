@@ -1,8 +1,9 @@
 """Bounded DeepSeek tools. Search results are leads and Fetch is limited to public sources."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import re
 from urllib.parse import urlsplit
 
+from experiments.discover import CST
 from experiments.run import api_json
 from experiments.stage2.channels import hints
 
@@ -120,9 +121,7 @@ def evening_supplements(tools, as_of, seen_urls, missing):
     cards = []
     result_count = 0
     queries = {
-        "policy": ("(公立医院改革 OR 医疗服务 OR 医务人员 OR 疾控监测 OR 医疗器械 OR 药品供应) "
-                   "(site:nhc.gov.cn OR site:news.cn OR site:chinanews.com.cn OR site:chinacdc.cn "
-                   "OR site:ndcpa.gov.cn OR site:nmpa.gov.cn OR site:who.int) "
+        "policy": ("医院 医疗服务 医师 疾控 药品 site:gov.cn OR site:news.cn OR site:chinanews.com.cn OR site:who.int "
                    f"after:{day - timedelta(days=3)} before:{day + timedelta(days=1)}", HEALTH_SITES),
         "major": (f"国内外 重大事件 公共卫生 重要决定 lang:zh,en after:{day - timedelta(days=3)}", NEWS),
         "domestic": (f"中国 国内 国务院 民生 社会 重要政策 公共事件 新进展 after:{day - timedelta(days=3)}", DOMESTIC),
@@ -142,9 +141,13 @@ def evening_supplements(tools, as_of, seen_urls, missing):
             title, url = row.get("title"), row.get("url")
             if not isinstance(title, str) or not isinstance(url, str) or url in lane_urls or not on_site(url, sites):
                 continue
-            stamp = str(row.get("date") or "")[:10]
+            raw_date = str(row.get("date") or "")
             try:
-                published = date.fromisoformat(stamp)
+                if lane == "policy" and "T" in raw_date:
+                    timestamp = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
+                    published = timestamp.astimezone(CST).date() if timestamp.tzinfo else timestamp.date()
+                else:
+                    published = date.fromisoformat(raw_date[:10])
             except ValueError:
                 continue
             raw_evidence = str(row.get("content") or row.get("snippet") or "")
@@ -155,7 +158,7 @@ def evening_supplements(tools, as_of, seen_urls, missing):
             official = policy and on_site(url, HEALTH_OFFICIAL)
             cards.append({"id": ("POL-" if policy else "EVT-") + re.sub(r"\W+", "", url)[-12:],
                           "lane": "policy" if policy else "world", "title": title,
-                          "source": urlsplit(url).hostname or "", "date": stamp, "url": url,
+                          "source": urlsplit(url).hostname or "", "date": published.isoformat(), "url": url,
                           "primary": True, "official": official, "evidence": evidence,
                           "source_scope": "官方搜索线索" if official else "DeepSeek Search 节选",
                           **({"requires_body": True, "international": on_site(url, HEALTH_INTERNATIONAL)} if policy else {}),
