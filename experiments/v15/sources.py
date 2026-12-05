@@ -132,13 +132,15 @@ def evening_supplements(tools, as_of, seen_urls, missing):
         if lane not in missing:
             continue
         query, sites = queries[lane]
+        # Medical discovery must not consume an event from another section's search.
+        lane_urls = seen_urls.copy() if lane == "policy" else seen_urls
         rows = tools.search(query)
         result_count += len(rows)
         for row in rows:
             if not isinstance(row, dict):
                 continue
             title, url = row.get("title"), row.get("url")
-            if not isinstance(title, str) or not isinstance(url, str) or url in seen_urls or not on_site(url, sites):
+            if not isinstance(title, str) or not isinstance(url, str) or url in lane_urls or not on_site(url, sites):
                 continue
             stamp = str(row.get("date") or "")[:10]
             try:
@@ -158,7 +160,7 @@ def evening_supplements(tools, as_of, seen_urls, missing):
                           "source_scope": "官方搜索线索" if official else "DeepSeek Search 节选",
                           **({"requires_body": True, "international": on_site(url, HEALTH_INTERNATIONAL)} if policy else {}),
                           "domestic_search": lane == "domestic"})
-            seen_urls.add(url)
+            lane_urls.add(url)
     return cards, {"results": result_count, "added": len(cards), "missing": sorted(missing)}
 
 
