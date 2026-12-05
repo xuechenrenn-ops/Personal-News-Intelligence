@@ -873,7 +873,8 @@ def fill_brief(provider, as_of, cards, headlines, ranked, scores, candidates, re
         return [], [], {}, {}, []
     if edition == "evening" and web:
         from experiments.v15.sources import enrich_news
-        audit["reserve_fetch"] = enrich_news(web, top)
+        fetch_targets = sorted(top, key=lambda card: card["lane"] != "world") if len(top) > web.limit - len(web.calls) else top
+        audit["reserve_fetch"] = enrich_news(web, fetch_targets)
     if live and not edition:
         lacking = [card for card in alternates if len(abstract_packet(card).get("r", "")) < 150]
         audit["reserve_open_full_text"] = curation.enrich_open_results(lacking[:1])
@@ -1405,4 +1406,3 @@ def run(identifier, plan, output):
         result["baichuan"] = {"secret_available": bool(os.environ.get("BAICHUAN_API_KEY")),
                               "paid_requests": 0, "status": "awaiting_provider_enforced_spending_limit"}
     output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-

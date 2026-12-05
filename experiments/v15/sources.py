@@ -14,7 +14,7 @@ NEWS = ("chinanews.com.cn", "bbc.co.uk", "bbc.com", "aljazeera.com", "nhsa.gov.c
 DOMESTIC = ("gov.cn", "chinanews.com.cn", "xinhuanet.com", "news.cn", "people.com.cn")
 POLICY_SITES = ("nhsa.gov.cn", "nhc.gov.cn", "nmpa.gov.cn", "gov.cn")
 HEALTH_OFFICIAL = (*POLICY_SITES, "chinacdc.cn", "who.int", "fda.gov", "ema.europa.eu")
-HEALTH_SITES = (*HEALTH_OFFICIAL, *NEWS)
+HEALTH_SITES = (*HEALTH_OFFICIAL, *NEWS, "chinanews.com")
 HEALTH_INTERNATIONAL = ("who.int", "fda.gov", "ema.europa.eu", "bbc.co.uk", "bbc.com",
                         "reuters.com", "apnews.com", "aljazeera.com")
 FUNDING = ("nsfc.gov.cn",)
@@ -120,7 +120,10 @@ def evening_supplements(tools, as_of, seen_urls, missing):
     cards = []
     result_count = 0
     queries = {
-        "policy": (f"中国 医疗卫生 最新实质进展 医院改革 OR 医疗服务 OR 医务人员执业 OR 公共卫生监测 OR 药械可及性 OR 医保 OR WHO重要卫生通报 after:{day - timedelta(days=3)} before:{day + timedelta(days=1)}", HEALTH_SITES),
+        "policy": ("(公立医院改革 OR 医疗服务 OR 医务人员 OR 疾控监测 OR 医疗器械 OR 药品供应) "
+                   "(site:nhc.gov.cn OR site:news.cn OR site:chinanews.com.cn OR site:chinacdc.cn "
+                   "OR site:ndcpa.gov.cn OR site:nmpa.gov.cn OR site:who.int) "
+                   f"after:{day - timedelta(days=3)} before:{day + timedelta(days=1)}", HEALTH_SITES),
         "major": (f"国内外 重大事件 公共卫生 重要决定 lang:zh,en after:{day - timedelta(days=3)}", NEWS),
         "domestic": (f"中国 国内 国务院 民生 社会 重要政策 公共事件 新进展 after:{day - timedelta(days=3)}", DOMESTIC),
         "technology": (f"人工智能 芯片 科技产业 重大进展 lang:zh,en after:{day - timedelta(days=3)}", NEWS),
@@ -129,13 +132,15 @@ def evening_supplements(tools, as_of, seen_urls, missing):
         if lane not in missing:
             continue
         query, sites = queries[lane]
+        # Medical discovery must not consume an event from another section's search.
+        lane_urls = seen_urls.copy() if lane == "policy" else seen_urls
         rows = tools.search(query)
         result_count += len(rows)
         for row in rows:
             if not isinstance(row, dict):
                 continue
             title, url = row.get("title"), row.get("url")
-            if not isinstance(title, str) or not isinstance(url, str) or url in seen_urls or not on_site(url, sites):
+            if not isinstance(title, str) or not isinstance(url, str) or url in lane_urls or not on_site(url, sites):
                 continue
             stamp = str(row.get("date") or "")[:10]
             try:
@@ -155,7 +160,7 @@ def evening_supplements(tools, as_of, seen_urls, missing):
                           "source_scope": "官方搜索线索" if official else "DeepSeek Search 节选",
                           **({"requires_body": True, "international": on_site(url, HEALTH_INTERNATIONAL)} if policy else {}),
                           "domestic_search": lane == "domestic"})
-            seen_urls.add(url)
+            lane_urls.add(url)
     return cards, {"results": result_count, "added": len(cards), "missing": sorted(missing)}
 
 
@@ -228,4 +233,3 @@ def aossm_calendar(as_of, *, state=None):
         if state:
             state.record(source, False, code in {401, 403, 429})
         return [], {"status": code or type(exc).__name__}
-

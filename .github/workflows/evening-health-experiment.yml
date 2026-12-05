@@ -1,4 +1,4 @@
-name: Evening health experiment (preview only)
+name: Evening health experiment round 2 (preview only)
 on:
   push:
     branches: [experiment/pni-evening-health-live-20261205]
@@ -17,25 +17,6 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - name: Replay editorial checks on dated sources
-        env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-        run: |
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          from experiments.run import Flash
-          from experiments.v14.pipeline import write_verified, restore_news_context
-          cards = json.loads("[{\"id\":\"health-silver\",\"title\":\"五部门开展银龄医务人员服务基层行动\",\"source\":\"国家卫生健康委通知（新华网转载）\",\"url\":\"https://www.news.cn/politics/20261201/210a21f415f04d82bcbc2f04baf26a6f/c.html\",\"published\":\"2026-12-01T18:42:56+08:00\",\"topic\":\"医务人员与基层医疗服务\",\"evidence\":\"国卫办基层函〔2026〕376号由国家卫生健康委、财政部、人力资源社会保障部、国家中医药局、国家疾控局于11月26日联合印发，新华网12月1日18时42分转载全文。行动面向退休的临床、中医、口腔、公共卫生、护理、药学、医技等专业人员，要求身体健康、不满70周岁、具备中级及以上职称。主要在社区卫生服务中心和乡镇卫生院服务，可延伸至社区卫生服务站、村卫生室。具有高级职称者还可到紧密型县域医共体牵头医院和其他县级医疗卫生机构，并定期到基层派驻或巡诊。文件把到2030年在各地普遍开展列为目标，尚未给出各地实际招募数量或到岗人数。\"},{\"id\":\"health-flu\",\"title\":\"中国疾控中心发布第48周流感监测周报，南北方检测阳性率均上升\",\"source\":\"中国疾病预防控制中心\",\"official\":true,\"url\":\"https://www.chinacdc.cn/jksj/jksj04_14249/202612/t20261202_1843337.html\",\"published\":\"2026-12-02\",\"topic\":\"公共卫生监测\",\"evidence\":\"中国疾病预防控制中心官网12月2日发布《中国流感监测周报》2026年第48周第937期，数据截至11月29日。周报显示南方和北方省份流感病毒检测阳性率均上升，全国报告299起流感样病例暴发疫情。在全国检出的流感阳性样本中，A(H1N1)pdm09占73.8%，A(H3N2)占6.4%，B（Victoria）系占19.8%。百分比的分母是检出的流感阳性样本，监测结果用于描述检测与报告情况，不能由此推断全体居民感染率。\"},{\"id\":\"health-birth\",\"title\":\"国家卫生健康委发布优生优育服务规范\",\"source\":\"新华社\",\"url\":\"https://www.xinhuanet.com/politics/20261203/0c5b565241594ef8a302959177e5028e/c.html\",\"published\":\"2026-12-03T20:11:36+08:00\",\"topic\":\"公共卫生服务可及性\",\"evidence\":\"新华社12月3日报道，国家卫生健康委将免费孕前优生健康检查、增补叶酸预防神经管缺陷、地中海贫血防控和贫困地区新生儿疾病筛查整合为优生优育服务项目，并形成服务规范。孕前检查和增补叶酸的服务对象由农村人口扩大到城乡居民。新生儿疾病筛查以国家和省级乡村振兴重点帮扶县及西藏、新疆（含兵团）为重点。地中海贫血防控仍覆盖福建、江西等10个省份。规范面向辖区内常住人口中的备孕夫妇和新生儿，按服务对象提供相应服务，每孩次可享受一次免费服务。国家卫生健康委下一步将指导各地落实。\"},{\"id\":\"health-guangxi\",\"title\":\"广西通报公立医院改革进展，梧州示范项目公布阶段结果\",\"source\":\"中国新闻网\",\"url\":\"https://www.chinanews.com/gn/2026/12-03/10742383.shtml\",\"published\":\"2026-12-03T23:03:29+08:00\",\"topic\":\"公立医院改革与医疗服务\",\"evidence\":\"广西壮族自治区卫生健康委员会12月3日举行新闻发布会，介绍自治区公立医院改革推进情况。中新网当晚23时03分发布。报道区分了自治区层面的改革布局与梧州示范项目。自治区把推进公立医院改革与高质量发展示范项目和提升项目作为补齐服务短板、调整医疗资源布局的抓手。梧州在项目中推进医疗资源下沉和医疗服务体系建设，会上介绍了就医负担的变化。发布会展示的是项目实践及其阶段性结果，不能仅据报道推断全区所有医院或每位患者的费用变化。\"}]")
-          for card in cards:
-              card.update(lane="policy", primary=True, date=card["published"][:10])
-          provider = Flash(os.environ["DEEPSEEK_API_KEY"], max_requests=4)
-          verified, drafts, errors = write_verified(provider, cards, v17=True, edition="evening")
-          restore_news_context(provider, cards, verified)
-          out = Path(os.environ["RUNNER_TEMP"]) / "pni-health-trial"
-          out.mkdir()
-          (out / "historical.json").write_text(json.dumps({"verified": verified, "drafts": drafts, "errors": errors, "model_calls": len(provider.calls)}, ensure_ascii=False), encoding="utf-8")
-          PY
       - name: Generate live evening edition with delivery disabled
         if: always()
         env:

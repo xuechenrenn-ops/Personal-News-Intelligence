@@ -61,3 +61,9 @@ class EveningHealthTest(TestCase):
         self.assertNotIn("requires_body", rows[0])
         self.assertEqual(rows[0]["source_scope"], "报道正文节选")
 
+    def test_health_search_cannot_remove_same_url_from_other_sections(self):
+        article = card("五部门开展银龄医务人员服务基层行动", key="overlap")
+        result = {"title": article["title"], "url": article["url"], "date": DAY, "snippet": article["evidence"]}
+        tools = SearchFetch({}, 2, transport=lambda *_: {"results": [result, result]})
+        rows, _ = evening_supplements(tools, DAY, set(), {"policy", "domestic"})
+        self.assertEqual([r["lane"] for r in rows], ["policy", "world"])

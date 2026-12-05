@@ -222,4 +222,3 @@ def main(output, skip_official=False):
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]), "--fallback-only" in sys.argv[2:])
-
