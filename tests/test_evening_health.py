@@ -30,6 +30,11 @@ class EveningHealthTest(TestCase):
         marketing = card("医院义诊比赛获奖", key="noise")
         self.assertEqual(shortlist([local, international, future, marketing], DAY), [international])
 
+    def test_press_conference_can_qualify_with_specific_health_changes(self):
+        item = card("省政府举行年度系列新闻发布会", key="provincial")
+        item["evidence"] = "卫生部门介绍基层药品配备，把社区卫生服务中心的药品种类增加到数百种。发布会还介绍了慢病随访、家庭医生长期上门服务和社区就医的具体办理渠道。" * 2
+        self.assertEqual(shortlist([item], DAY), [item])
+
     def test_health_does_not_take_article_already_ranked_for_another_section(self):
         hospital = card("公立医院改革试点落地", key="hospital")
         world = {**hospital, "id": "general", "lane": "world", "title": "某省开展公立医院改革试点"}
@@ -49,8 +54,9 @@ class EveningHealthTest(TestCase):
         def transport(url, headers, payload):
             if url.endswith("/search"):
                 self.assertLessEqual(len(payload["query"]), 128)
-                return {"results": [{"title": article["title"], "url": article["url"],
-                                     "date": "2026-12-03T18:30:00Z", "snippet": article["evidence"]}]}
+                result = {"title": article["title"], "url": article["url"],
+                          "date": "2026-12-03T18:30:00Z", "summary": article["evidence"], "snippet": "短摘要"}
+                return {"results": [{**result, "date": "2026-12-04T12:30:00Z"}, result]}
             return {"content": article["evidence"] * 3}
 
         tools = SearchFetch({}, 2, transport=transport)
@@ -58,6 +64,7 @@ class EveningHealthTest(TestCase):
         self.assertEqual(len(tools.calls), 1)
         self.assertFalse(rows[0]["official"])
         self.assertEqual(rows[0]["date"], DAY)
+        self.assertEqual(rows[0]["evidence"], article["evidence"])
         self.assertTrue(rows[0]["requires_body"])
         enrich_news(tools, rows)
         self.assertNotIn("requires_body", rows[0])
