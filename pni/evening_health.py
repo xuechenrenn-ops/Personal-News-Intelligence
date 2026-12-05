@@ -7,7 +7,7 @@ from news_push import _normalized_title
 INSURANCE = re.compile(r"医保|医疗保障|长期护理保险|报销|DRG|DIP", re.I)
 HEALTH = re.compile(
     r"医院|医共体|医联体|医疗|卫健|卫生|疾控|医改|医务|医师|医生|护士|护理|"
-    r"疫苗|传染病|流感|健康风险|药品|药监|药企|创新药|医药|药械|诊疗|就医|用药|接种|"
+    r"疫苗|传染病|流感|健康风险|健康优先|全民健康|优生优育|药品|药监|药企|创新药|医药|药械|诊疗|就医|用药|接种|"
     r"hospital|health care|healthcare|public health|outbreak|vaccin|health workers?|medical device|drug recall",
     re.I,
 )
@@ -15,6 +15,7 @@ ROUTINE = re.compile(r"一图(?:读懂|看懂|速览)|图解(?:政策|规划)|�
                      r"竞赛|大赛|比赛|义诊|颁奖|表彰|圆满|科普讲座|专家支招|进补|单例|成功救治")
 CHANGE = re.compile(r"暂停|停用|召回|短缺|获批|撤回|上线|开通|实施|施行|试点|投入使用|落地|扩围|"
                     r"改革|门诊开放|服务基层|转诊|调价|减负|权益|薪酬|执业|预警|阳性率|流行情况|监测报告|"
+                    r"开设.{0,15}门诊|巡回医疗|下沉.{0,10}(?:医师|医生)|新增|增至|增加到|"
                     r"重新开放|关闭|罢工|新规|批准|法律|扩面|发布.*(?:数据|监测|方案|指引|规范)|"
                     r"warning|surveillance|recall|shortage|approv|launch|strike|outbreak|new guidance", re.I)
 REACH = re.compile(r"全国|全省|全域|跨省|多地|基层|哨点|多中心|医务人员|患者|居民|"
@@ -27,7 +28,8 @@ TRANSCRIPT_DATE = re.compile(r"(20\d{2})年\s*(\d{1,2})月\s*(\d{1,2})日[^。�
 def story(card):
     title = card["title"]
     evidence = card.get("evidence", "")
-    return (not ROUTINE.search(title) and bool(HEALTH.search(title) or INSURANCE.search(title))
+    return (not ROUTINE.search(title) and bool(HEALTH.search(title) or INSURANCE.search(title)
+                                              or ("发布会" in title and HEALTH.search(evidence[:240])))
             and len(evidence) >= 80 and bool(CHANGE.search(title + " " + evidence[:360])))
 
 

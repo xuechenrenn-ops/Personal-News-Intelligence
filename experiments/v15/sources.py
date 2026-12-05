@@ -1,5 +1,5 @@
 """Bounded DeepSeek tools. Search results are leads and Fetch is limited to public sources."""
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 import re
 from urllib.parse import urlsplit
 
@@ -118,6 +118,7 @@ def enrich_news(tools, cards):
 def evening_supplements(tools, as_of, seen_urls, missing):
     """Run at most one targeted search per missing evening section."""
     day = date.fromisoformat(as_of)
+    health_cutoff = min(datetime.now(CST), datetime.combine(day, time(19, 30), CST))
     cards = []
     result_count = 0
     queries = {
@@ -145,12 +146,16 @@ def evening_supplements(tools, as_of, seen_urls, missing):
             try:
                 if lane == "policy" and "T" in raw_date:
                     timestamp = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
-                    published = timestamp.astimezone(CST).date() if timestamp.tzinfo else timestamp.date()
+                    timestamp = timestamp.astimezone(CST) if timestamp.tzinfo else timestamp.replace(tzinfo=CST)
+                    if not timedelta(0) <= health_cutoff - timestamp <= timedelta(hours=72):
+                        continue
+                    published = timestamp.date()
                 else:
                     published = date.fromisoformat(raw_date[:10])
             except ValueError:
                 continue
-            raw_evidence = str(row.get("content") or row.get("snippet") or "")
+            raw_evidence = str(row.get("content") or (row.get("summary") if lane == "policy" else "")
+                               or row.get("snippet") or "")
             evidence = excerpt(raw_evidence, title)[:720] or re.sub(r"\s+", " ", raw_evidence).strip()[:720]
             if not day - timedelta(days=3) <= published <= day or len(evidence) < 20:
                 continue
