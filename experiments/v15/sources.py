@@ -228,4 +228,3 @@ def aossm_calendar(as_of, *, state=None):
         if state:
             state.record(source, False, code in {401, 403, 429})
         return [], {"status": code or type(exc).__name__}
-

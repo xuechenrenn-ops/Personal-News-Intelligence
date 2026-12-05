@@ -60,4 +60,3 @@ class EveningHealthTest(TestCase):
         enrich_news(tools, rows)
         self.assertNotIn("requires_body", rows[0])
         self.assertEqual(rows[0]["source_scope"], "报道正文节选")
-

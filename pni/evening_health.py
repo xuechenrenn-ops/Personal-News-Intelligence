@@ -72,4 +72,3 @@ def shortlist(cards, as_of, *, recent_titles=(), excluded_cards=()):
             seen_titles.add(key)
             seen_urls.add(card["url"])
     return chosen
-
