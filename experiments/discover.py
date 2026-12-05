@@ -133,7 +133,7 @@ def secondary_policy_cards(rows, now):
 
 def collect_live_cards(skip_official=False, *, include_academic=True, wider=False,
                        major_official=False, technology_official=False, discovery=None,
-                       health=None):
+                       health=None, evening_health=False):
     now = datetime.now(CST)
     print(f"RUN_STARTED={now.isoformat()}", flush=True)
     labels = {"中国新闻网-即时", "BBC-World", "Al Jazeera"}
@@ -154,6 +154,8 @@ def collect_live_cards(skip_official=False, *, include_academic=True, wider=Fals
         official = [pool.submit(fetch_official_page_candidates, [source], **reporting)
                     for source in ([WORLD_SOURCE] if major_official else []) +
                     ([TECH_SOURCE] if technology_official else [])]
+        health_feed = (pool.submit(fetch_candidates, [HEALTH_RSS], "NH", 72, **reporting)
+                       if evening_health else None)
     academic_raw = [item for item in academic.result() if medical_card(item)] if academic else []
     academic_ranked = balance_medical_candidates(academic_raw, max_per_lane=4, max_total=12)
     # Keep both clinical and AI lanes while using fresh publications first within each.
@@ -167,9 +169,16 @@ def collect_live_cards(skip_official=False, *, include_academic=True, wider=Fals
     policy_raw = policy.result() if policy else []
     policy_rows = [card for item in policy_raw if (card := news_card(item, "policy", now))]
     if not policy_rows:
-        fallback = fetch_candidates([HEALTH_RSS], "NH", 48)
+        fallback = health_feed.result() if health_feed else fetch_candidates([HEALTH_RSS], "NH", 48)
         policy_rows = list(secondary_policy_cards(fallback, now))[:3]
         print(f"POLICY_FALLBACK candidates={len(policy_rows)}", flush=True)
+    if health_feed:
+        from pni.evening_health import story
+        used = {card["id"] for card in policy_rows}
+        policy_rows.extend({**card, "requires_body": True}
+                           for item in health_feed.result()
+                           if (card := news_card(item, "policy", now, secondary=True, hours=72))
+                           and card["id"] not in used and story(card))
     world = []
     seen = set()
     official_rows = [[{**item, "id": f"W-{idx}-" + item["id"]} for item in future.result()]
@@ -213,3 +222,4 @@ def main(output, skip_official=False):
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]), "--fallback-only" in sys.argv[2:])
+

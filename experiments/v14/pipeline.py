@@ -17,7 +17,7 @@ from experiments.stage3.evidence import medical_digest, paper_card, sections
 from experiments.stage3.pipeline import WORLD_EVENTS, localized_titles, public_digest
 from news_push import _pubmed_records, _normalized_title
 from research_scope import OUTSIDE_SCOPE, research_lane
-from pni import curation, morning as research, morning_copy
+from pni import curation, evening_health, morning as research, morning_copy
 from pni.editions import EDITIONS, domestic_event, news_topic
 
 WEIGHTS = (25, 25, 20, 15, 10, 5)
@@ -926,7 +926,8 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
             headlines, as_of = collect_live_cards(skip_official=paused, include_academic=False, wider=True,
                                                    health=state,
                                                    **({"major_official": True, "discovery": acquisition} if v17 else {}),
-                                                   **({"technology_official": True} if edition == "evening" else {}))
+                                                   **({"technology_official": True, "evening_health": True}
+                                                      if edition == "evening" else {}))
             if not paused:
                 state.record("domestic-policy", any(c["lane"] == "policy" and not c.get("verification_note") for c in headlines))
                 state.save()
@@ -971,8 +972,10 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
         from experiments.v15.sources import evening_supplements
         seen_urls = {c.get("url", "") for c in headlines} | {c.get("url", "") for c in cards}
         topics = {news_topic(c) for c in headlines if c["lane"] == "world"}
-        active_policy = sum(c["lane"] == "policy" and not identities(c) & old for c in headlines)
-        missing = ({"policy"} if active_policy < 2 else set())
+        active_health = [c for c in headlines if c["lane"] == "policy" and not identities(c) & old
+                         and evening_health.story(c)]
+        missing = {"policy"} if (len(active_health) < 2 or all(
+            evening_health.INSURANCE.search(c["title"]) for c in active_health)) else set()
         missing |= {topic for topic in ("major", "technology") if topic not in topics}
         if not any(c["lane"] == "world" and domestic_event(c["title"]) and len(c.get("evidence", "")) >= 130
                    for c in headlines):
@@ -1065,13 +1068,16 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
                                      research_lane(row["title"], row.get("mesh", [])) == "clinical"), None)
         if clinical_alternative:
             candidates[-1] = clinical_alternative
-    news = public_digest(headlines, policy_limit=2) if edition == "evening" else public_digest(headlines)
     table = {row["id"]: row for row in [*cards, *headlines]}
-    if v17:
-        policy = [row for row in news if row["lane"] == "policy"]
-        if edition == "evening":
-            policy.sort(key=lambda row: table[row["id"]]["date"], reverse=True)
-        news = policy[:2]
+    if edition == "evening":
+        health_ranked = evening_health.shortlist(headlines, as_of, recent_titles=recent_titles,
+                                                excluded_cards=[table[key] for key in world_ids])
+        source_report["health_shortlist"] = [card["id"] for card in health_ranked[:2]]
+        news = [{"id": card["id"], "lane": "policy", "summary": "详情见报道原文。"} for card in health_ranked[:2]]
+    else:
+        news = public_digest(headlines)
+        if v17:
+            news = [row for row in news if row["lane"] == "policy"][:2]
     if world_ids:
         news = [row for row in news if row["lane"] == "policy"]
         news.extend({"id": key, "lane": "world", "summary": "详情见报道原文。"} for key in world_ids)
@@ -1087,7 +1093,18 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
         # every shortlisted item so background/impact are not written from a
         # thin RSS summary alone.
         fetch_targets.sort(key=lambda item: (len(item.get("evidence", "")) >= 900, item["lane"] != "policy"))
+        if edition == "evening" and len(fetch_targets) > web.limit - len(web.calls):
+            fetch_targets.sort(key=lambda item: item["lane"] != "world")
         source_report["deepseek_fetch"] = enrich_news(web, fetch_targets)
+    if edition == "evening":
+        for card in health_ranked[:2]:
+            if card.get("requires_body"):
+                trace["news"][card["id"]]["outcome"] = "health_body_unavailable"
+        news = [row for row in news if not table[row["id"]].get("requires_body")]
+        # Keep the existing bounded refill but pass only eligible candidates,
+        # with no unfetched search or RSS lead permitted as backup.
+        headlines = ([c for c in headlines if c["lane"] != "policy"]
+                     + [c for c in health_ranked if not c.get("requires_body")])
     if v17 and edition is None and evaluation is None and candidates:
         lacking = [c for c in candidates if curation.field(c) != "possible" and
                    len(abstract_packet(c).get("r", "")) < 150]
@@ -1382,3 +1399,4 @@ def run(identifier, plan, output):
         result["baichuan"] = {"secret_available": bool(os.environ.get("BAICHUAN_API_KEY")),
                               "paid_requests": 0, "status": "awaiting_provider_enforced_spending_limit"}
     output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+

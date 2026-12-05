@@ -13,6 +13,10 @@ NEWS = ("chinanews.com.cn", "bbc.co.uk", "bbc.com", "aljazeera.com", "nhsa.gov.c
         "reuters.com", "apnews.com", "who.int", "un.org", "europa.eu")
 DOMESTIC = ("gov.cn", "chinanews.com.cn", "xinhuanet.com", "news.cn", "people.com.cn")
 POLICY_SITES = ("nhsa.gov.cn", "nhc.gov.cn", "nmpa.gov.cn", "gov.cn")
+HEALTH_OFFICIAL = (*POLICY_SITES, "chinacdc.cn", "who.int", "fda.gov", "ema.europa.eu")
+HEALTH_SITES = (*HEALTH_OFFICIAL, *NEWS)
+HEALTH_INTERNATIONAL = ("who.int", "fda.gov", "ema.europa.eu", "bbc.co.uk", "bbc.com",
+                        "reuters.com", "apnews.com", "aljazeera.com")
 FUNDING = ("nsfc.gov.cn",)
 MEETINGS = ("sportsmed.org", "aaos.org", "esska.org", "coa.org.cn")
 NOTICE = re.compile(r"申报|指南|征集|submission|registration|annual meeting|congress|会议|年会", re.I)
@@ -100,10 +104,12 @@ def enrich_news(tools, cards):
     trace = []
     for card in cards:
         url = card["url"]
-        data = tools.fetch(url, NEWS)
-        if len(data) >= 160 and (not card.get("official") or len(data) > len(card.get("evidence", ""))):
+        data = tools.fetch(url, HEALTH_SITES if card.get("lane") == "policy" else NEWS)
+        if len(data) >= 160 and (card.get("requires_body") or not card.get("official")
+                                  or len(data) > len(card.get("evidence", ""))):
             card["evidence"] = data
             card["source_scope"] = "报道正文节选"
+            card.pop("requires_body", None)
         trace.append({"id": card["id"], "body_chars": len(data)})
     return trace
 
@@ -114,7 +120,7 @@ def evening_supplements(tools, as_of, seen_urls, missing):
     cards = []
     result_count = 0
     queries = {
-        "policy": (f"中国 医保 卫健 药监 医疗服务 最新政策 site:gov.cn OR site:nhsa.gov.cn OR site:nhc.gov.cn OR site:nmpa.gov.cn after:{day - timedelta(days=3)}", POLICY_SITES),
+        "policy": (f"中国 医疗卫生 最新实质进展 医院改革 OR 医疗服务 OR 医务人员执业 OR 公共卫生监测 OR 药械可及性 OR 医保 OR WHO重要卫生通报 after:{day - timedelta(days=3)} before:{day + timedelta(days=1)}", HEALTH_SITES),
         "major": (f"国内外 重大事件 公共卫生 重要决定 lang:zh,en after:{day - timedelta(days=3)}", NEWS),
         "domestic": (f"中国 国内 国务院 民生 社会 重要政策 公共事件 新进展 after:{day - timedelta(days=3)}", DOMESTIC),
         "technology": (f"人工智能 芯片 科技产业 重大进展 lang:zh,en after:{day - timedelta(days=3)}", NEWS),
@@ -141,11 +147,13 @@ def evening_supplements(tools, as_of, seen_urls, missing):
             if not day - timedelta(days=3) <= published <= day or len(evidence) < 20:
                 continue
             policy = lane == "policy"
+            official = policy and on_site(url, HEALTH_OFFICIAL)
             cards.append({"id": ("POL-" if policy else "EVT-") + re.sub(r"\W+", "", url)[-12:],
                           "lane": "policy" if policy else "world", "title": title,
                           "source": urlsplit(url).hostname or "", "date": stamp, "url": url,
-                          "primary": True, "official": policy, "evidence": evidence,
-                          "source_scope": "官方搜索线索" if policy else "DeepSeek Search 节选",
+                          "primary": True, "official": official, "evidence": evidence,
+                          "source_scope": "官方搜索线索" if official else "DeepSeek Search 节选",
+                          **({"requires_body": True, "international": on_site(url, HEALTH_INTERNATIONAL)} if policy else {}),
                           "domestic_search": lane == "domestic"})
             seen_urls.add(url)
     return cards, {"results": result_count, "added": len(cards), "missing": sorted(missing)}
@@ -220,3 +228,4 @@ def aossm_calendar(as_of, *, state=None):
         if state:
             state.record(source, False, code in {401, 403, 429})
         return [], {"status": code or type(exc).__name__}
+
