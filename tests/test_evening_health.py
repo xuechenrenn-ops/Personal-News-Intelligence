@@ -48,14 +48,16 @@ class EveningHealthTest(TestCase):
 
         def transport(url, headers, payload):
             if url.endswith("/search"):
+                self.assertLessEqual(len(payload["query"]), 128)
                 return {"results": [{"title": article["title"], "url": article["url"],
-                                     "date": DAY, "snippet": article["evidence"]}]}
+                                     "date": "2026-12-03T18:30:00Z", "snippet": article["evidence"]}]}
             return {"content": article["evidence"] * 3}
 
         tools = SearchFetch({}, 2, transport=transport)
         rows, _ = evening_supplements(tools, DAY, set(), {"policy"})
         self.assertEqual(len(tools.calls), 1)
         self.assertFalse(rows[0]["official"])
+        self.assertEqual(rows[0]["date"], DAY)
         self.assertTrue(rows[0]["requires_body"])
         enrich_news(tools, rows)
         self.assertNotIn("requires_body", rows[0])
