@@ -35,6 +35,14 @@ class EveningHealthTest(TestCase):
         world = {**hospital, "id": "general", "lane": "world", "title": "某省开展公立医院改革试点"}
         self.assertEqual(shortlist([hospital], DAY, excluded_cards=[world]), [])
 
+    def test_new_listing_date_does_not_refresh_old_press_conference(self):
+        item = card("《医疗保障基金使用监督管理条例实施细则》新闻发布会实录", key="archive", official=True)
+        item["evidence"] = ("2026年3月31日上午，国家医保局召开《医疗保障基金使用监督管理条例实施细则》新闻发布会。"
+                            "发布会交代了细则适用范围和执法要求，细则将于2026年4月1日起施行。")
+        self.assertEqual(shortlist([item], DAY), [])
+        item["evidence"] = item["evidence"].replace("3月31日", "12月3日")
+        self.assertEqual(shortlist([item], DAY), [item])
+
     def test_new_search_uses_one_call_and_needs_verified_source_body(self):
         article = card("五部门开展银龄医务人员服务基层行动", key="medical")
 

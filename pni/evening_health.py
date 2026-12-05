@@ -20,6 +20,8 @@ CHANGE = re.compile(r"暂停|停用|召回|短缺|获批|撤回|上线|开通|�
 REACH = re.compile(r"全国|全省|全域|跨省|多地|基层|哨点|多中心|医务人员|患者|居民|"
                    r"national|global|multicountr|patients|health workers", re.I)
 INTERNATIONAL = re.compile(r"\b(?:WHO|FDA|EMA|CDC)\b|世界卫生组织|世卫组织", re.I)
+TRANSCRIPT_DATE = re.compile(r"(20\d{2})年\s*(\d{1,2})月\s*(\d{1,2})日[^。！？\n]{0,85}"
+                             r"(?:召开|举行)[^。！？\n]{0,65}发布会")
 
 
 def story(card):
@@ -27,6 +29,19 @@ def story(card):
     evidence = card.get("evidence", "")
     return (not ROUTINE.search(title) and bool(HEALTH.search(title) or INSURANCE.search(title))
             and len(evidence) >= 80 and bool(CHANGE.search(title + " " + evidence[:360])))
+
+
+def stale_transcript(card, as_of):
+    if "发布会实录" not in card["title"] and "发布会文字实录" not in card["title"]:
+        return False
+    match = TRANSCRIPT_DATE.search(card.get("evidence", "")[:500])
+    if not match:
+        return False
+    try:
+        event = date(*(int(part) for part in match.groups()))
+    except ValueError:
+        return False
+    return (date.fromisoformat(as_of) - event).days > 3
 
 
 def shortlist(cards, as_of, *, recent_titles=(), excluded_cards=()):
@@ -41,7 +56,7 @@ def shortlist(cards, as_of, *, recent_titles=(), excluded_cards=()):
         title = card["title"]
         evidence = card["evidence"]
         age = (today - date.fromisoformat(card["date"])).days
-        if not 0 <= age <= 3:
+        if not 0 <= age <= 3 or stale_transcript(card, as_of):
             continue
         score = (2 * bool(CHANGE.search(title)) + bool(REACH.search(title + " " + evidence[:360]))
                  + (2 if age == 0 else 1 if age == 1 else 0) + bool(card.get("official")))

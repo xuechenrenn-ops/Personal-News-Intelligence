@@ -929,7 +929,8 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
                                                    **({"technology_official": True, "evening_health": True}
                                                       if edition == "evening" else {}))
             if not paused:
-                state.record("domestic-policy", any(c["lane"] == "policy" and not c.get("verification_note") for c in headlines))
+                state.record("domestic-policy", any(c["lane"] == "policy" and not c.get("verification_note")
+                                                    and not c.get("requires_body") for c in headlines))
                 state.save()
         if edition != "evening":
             tavily_key = os.environ.get("TAVILY_KEY", "").strip()
@@ -1097,14 +1098,19 @@ def prepare_preview(output, provider, *, history_path=None, evaluation=None, enh
             fetch_targets.sort(key=lambda item: item["lane"] != "world")
         source_report["deepseek_fetch"] = enrich_news(web, fetch_targets)
     if edition == "evening":
+        unavailable_health = set()
         for card in health_ranked[:2]:
             if card.get("requires_body"):
                 trace["news"][card["id"]]["outcome"] = "health_body_unavailable"
-        news = [row for row in news if not table[row["id"]].get("requires_body")]
+                unavailable_health.add(card["id"])
+            elif evening_health.stale_transcript(card, as_of):
+                trace["news"][card["id"]]["outcome"] = "health_event_outside_window"
+                unavailable_health.add(card["id"])
+        news = [row for row in news if row["id"] not in unavailable_health]
         # Keep the existing bounded refill but pass only eligible candidates,
         # with no unfetched search or RSS lead permitted as backup.
         headlines = ([c for c in headlines if c["lane"] != "policy"]
-                     + [c for c in health_ranked if not c.get("requires_body")])
+                     + [c for c in health_ranked if not c.get("requires_body") and c["id"] not in unavailable_health])
     if v17 and edition is None and evaluation is None and candidates:
         lacking = [c for c in candidates if curation.field(c) != "possible" and
                    len(abstract_packet(c).get("r", "")) < 150]
