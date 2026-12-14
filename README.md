@@ -1,6 +1,12 @@
 # Personal News Intelligence
 
-个人双刊新闻系统。Cloudflare Worker 是唯一自动调度器，GitHub Actions 执行完整生产流程；无需本地电脑在线。
+## PAUSED（临时停用） · 2026-12-14
+
+暂停持续 API 消耗，待后续重新评估项目价值及运行成本。下文描述启用时的生产链路。
+
+- 停用前 main 为 `039d128d6323f9e80fa14dee0a3011f7bd8a775b`。12 月 14 日晨晚两刊均已执行，台账均为 `accepted_waiting_status`，不得重发。
+- 已在 GitHub Actions 手动停用 14 个工作流，包括 `news-push.yml` 和所有引用 API 或推送凭证的诊断、实验、预览、验收及测试入口。原有 17 个工作流均为 active，仅保留免费发现、来源检查及验证启用。检查时无在途或排队任务。暂停期间不要重跑历史任务。
+- 无 Cloudflare 管理权限，未修改或核实线上 Cron。Worker 仍可能发出调度请求，GitHub 已禁用目标工作流。未改动业务代码、变量、凭证或生产台账。详见[停用与恢复](ops/cloudflare/README.md#临时停用与恢复)。
 
 ## 正式产品
 
@@ -36,7 +42,7 @@ node --test ops/cloudflare/worker.test.mjs
 
 候选提交先在发布分支通过 Ubuntu/Python 3.11 全量门禁，再快进到 `main`。真实验收必须由 Cloudflare Cron 触发；验收 ID 使用独立台账键，不占用正式刊期。工件保留 7 天，去重台账保留 30 天；验收键同样按日期到期。
 
-## 当前发布与七天观察
+## 历史发布与观察记录
 
 - 正式入口为 [main](https://github.com/xuechenrenn-ops/Personal-News-Intelligence/commits/main/)。本轮晨报代码提交为 `f6c07e6661fdd3fe54433d7bef228eb0c19b629e`，上线前基线为 `e798982fea204b75422ae204fcf08b14f4f88920`。
 - 晨报按研究方向均衡送评，最多两批各 32 篇，核验后按缺栏递补。保留原始论文标题与引用，以完整摘要编辑核心发现导读、研究目的、研究方法与结果、结论。晚报业务保持冻结。

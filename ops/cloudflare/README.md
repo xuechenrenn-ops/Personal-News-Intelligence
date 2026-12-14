@@ -1,5 +1,15 @@
 # PNI Cloudflare 调度
 
+## 临时停用与恢复
+
+2026-12-14 起 PAUSED。停用前仓库配置为 `pni-scheduler`、`PNI_DISPATCH_TARGET=production` 和下述两条 Cron，生产要求 `PNI_SCHEDULE_SOURCE=cloudflare`。无法读取线上 Worker、GitHub Variables 或 Secrets 清单。实际停用点是 GitHub Actions，详见[项目状态](../../README.md)。如需彻底停止调度请求，在该 Worker 的 Settings → Trigger Events 中移除下述两条 Cron，保留 Worker 和 Secret。暂停期间不要部署带 Cron 的 Wrangler 配置。
+
+获准恢复双刊后按以下步骤操作。
+
+1. 在两个刊期窗口之外核对 main、`pni-production-state` 和 Actions 队列。保留所有占位，不回滚台账，不补发暂停期间的刊期。
+2. 确认 GitHub 生产 Secrets、Tavily 开关、调度变量及 Worker 调度令牌有效，核对上述生产目标。检查两条 Cron，仅补回缺失项，变更后预留至少 15 分钟。
+3. 在 GitHub Actions → Daily News Push → Enable workflow 仅启用 `news-push.yml`。其余 13 个辅助工作流无需恢复。更新 README 和本节状态，从下一自然刊期核对 Worker 日志、Actions 和台账。若需再次暂停，立即禁用 Daily News Push 并检查队列。
+
 ## 探针
 
 Cloudflare Workers Free 部署 `worker.mjs`。Wrangler 配置启用了日志和两条 UTC Cron，禁用了预览地址和公网路由。用控制台部署时，按配置文件设置这些项目。`30 22 * * *` 对应北京时间次日 06:30，`30 11 * * *` 对应当天 19:30。请在目标时刻至少 15 分钟前完成部署。
